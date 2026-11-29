@@ -116,7 +116,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemBars(force = false)
+        if (hasFocus) {
+            hideSystemBars(force = false)
+            viewModel.refreshRecentApps(followUp = true)
+        }
     }
 
     override fun onResume() {
@@ -130,11 +133,12 @@ class MainActivity : ComponentActivity() {
         // there's no manifest broadcast receiver for package changes; see
         // LauncherViewModel.syncInstalledApps.
         viewModel.syncInstalledApps()
-        viewModel.refreshRecentApps()
+        viewModel.refreshRecentApps(followUp = true)
     }
 
     override fun onPause() {
         super.onPause()
+        viewModel.cancelPendingRecentsRefresh()
         // A launcher is "backgrounded" every time any other app opens, so this is the reliable
         // point to flush layout/wallpaper changes to disk before the process might be killed —
         // the debounced auto-save in the ViewModel may not have run yet at this point.

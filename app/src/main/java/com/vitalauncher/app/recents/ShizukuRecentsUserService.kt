@@ -63,6 +63,7 @@ class ShizukuRecentsUserService : IRecentsService.Stub {
             val lines = dump.lineSequence().iterator()
 
             var inRecentSection = false
+            var sawAnyTask = false
             var currentHeader: String? = null
             var currentDetailPkg: String? = null
             var currentSkip = false
@@ -93,21 +94,23 @@ class ShizukuRecentsUserService : IRecentsService.Stub {
                     continue
                 }
 
-                // A new top-level section ends the live "Recent tasks:" block.
-                if (trimmed.isEmpty() ||
-                    trimmed.startsWith("Visible recent tasks", ignoreCase = true) ||
+                // A new top-level section unconditionally ends the live "Recent tasks:" block,
+                // even when all non-home tasks were cleared and [result] is still empty.
+                if (trimmed.startsWith("Visible recent tasks", ignoreCase = true) ||
                     trimmed.startsWith("Raw recent tasks", ignoreCase = true) ||
-                    trimmed.startsWith("Persisted", ignoreCase = true)
+                    trimmed.startsWith("Persisted", ignoreCase = true) ||
+                    (trimmed.isEmpty() && sawAnyTask)
                 ) {
                     flushCurrent()
-                    if (result.isNotEmpty()) break
-                    continue
+                    break
                 }
+                if (trimmed.isEmpty()) continue
 
                 val headerMatch = RECENT_HEADER_REGEX.find(line)
                 if (headerMatch != null) {
                     flushCurrent()
                     if (result.size >= maxCount) break
+                    sawAnyTask = true
                     val header = headerMatch.groupValues[1]
                     currentHeader = header
                     currentDetailPkg = null
@@ -116,7 +119,7 @@ class ShizukuRecentsUserService : IRecentsService.Stub {
                 }
 
                 if (currentHeader != null && !currentSkip) {
-                    if (trimmed.contains("inRecents=false")) {
+                    if (trimmed.contains("inRecents=false") || trimmed.contains("isAvailable=false")) {
                         currentSkip = true
                         continue
                     }

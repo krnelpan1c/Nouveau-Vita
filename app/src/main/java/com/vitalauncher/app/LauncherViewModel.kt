@@ -79,6 +79,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private var dropSeq = 0L
     private var dropSafetyJob: Job? = null
+    private var recentsRefreshJob: Job? = null
 
     // --- Background / wallpaper ---
     var wallpaperPickerOpen by mutableStateOf(false)
@@ -173,28 +174,49 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
      * When Shizuku is running and already authorized by the user (without ever prompting), syncs
      * [recentApps] with Android's live Recents stack so cleared apps disappear from the status bar.
      * Silently keeps the launcher-tracked MRU list when Shizuku is unavailable or unauthorized.
+     *
+     * When [followUp] is true (returning to Home or regaining window focus), performs two short
+     * follow-up polls to catch Android Quickstep's asynchronous `removeTask()` IPC, which often
+     * finishes 200–800 ms *after* `MainActivity.onResume()` fires when the last recent app is
+     * swiped away or "Clear All" is tapped.
      */
-    fun refreshRecentApps() {
+    fun refreshRecentApps(followUp: Boolean = false) {
         if (isLoading) return
-        viewModelScope.launch {
-            val livePackages = ShizukuRecentsClient.queryRecentPackages(getApplication(), maxCount = 24)
-                ?: return@launch
-            val ownPkg = getApplication<Application>().packageName
-            val byPkg = appsByPackage
-            val resolved = livePackages
-                .asSequence()
-                .filter { it != ownPkg }
-                .mapNotNull { byPkg[it] }
-                .distinctBy { it.key }
-                .take(MAX_RECENT_APPS)
-                .toList()
-            if (recentApps.size != resolved.size ||
-                recentApps.indices.any { recentApps[it].key != resolved[it].key }
-            ) {
-                recentApps.clear()
-                recentApps.addAll(resolved)
-            }
+        recentsRefreshJob?.cancel()
+        recentsRefreshJob = viewModelScope.launch {
+            if (!syncRecentAppsOnce()) return@launch
+            if (!followUp) return@launch
+            delay(350)
+            if (!syncRecentAppsOnce()) return@launch
+            delay(600)
+            syncRecentAppsOnce()
         }
+    }
+
+    fun cancelPendingRecentsRefresh() {
+        recentsRefreshJob?.cancel()
+        recentsRefreshJob = null
+    }
+
+    private suspend fun syncRecentAppsOnce(): Boolean {
+        val livePackages = ShizukuRecentsClient.queryRecentPackages(getApplication(), maxCount = 24)
+            ?: return false
+        val ownPkg = getApplication<Application>().packageName
+        val byPkg = appsByPackage
+        val resolved = livePackages
+            .asSequence()
+            .filter { it != ownPkg }
+            .mapNotNull { byPkg[it] }
+            .distinctBy { it.key }
+            .take(MAX_RECENT_APPS)
+            .toList()
+        if (recentApps.size != resolved.size ||
+            recentApps.indices.any { recentApps[it].key != resolved[it].key }
+        ) {
+            recentApps.clear()
+            recentApps.addAll(resolved)
+        }
+        return true
     }
 
     private fun populatePages(apps: List<AppInfo>) {

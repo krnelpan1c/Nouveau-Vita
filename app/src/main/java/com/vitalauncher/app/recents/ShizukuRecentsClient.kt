@@ -132,7 +132,7 @@ object ShizukuRecentsClient {
                     .daemon(false)
                     .processNameSuffix("recents")
                     .debuggable(false)
-                    .version(1)
+                    .version(2)
                 boundArgs = args
                 Shizuku.bindUserService(args, connection)
             } catch (_: Throwable) {
