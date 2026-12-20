@@ -40,13 +40,19 @@ import com.vitalauncher.app.LauncherViewModel
 import com.vitalauncher.app.audio.SoundManager
 import com.vitalauncher.app.model.FolderInfo
 import com.vitalauncher.app.model.SlotLocation
-import com.vitalauncher.app.ui.components.AppBubble
+import com.vitalauncher.app.ui.components.AppLaunchTransition
 import com.vitalauncher.app.ui.components.FOLDER_PITCH_SCALE
+import com.vitalauncher.app.ui.components.LaunchableAppBubble
 import com.vitalauncher.app.ui.components.PageGrid
 import com.vitalauncher.app.ui.components.STATUS_BAR_HEIGHT
 
 @Composable
-fun FolderScreen(viewModel: LauncherViewModel, folder: FolderInfo, modifier: Modifier = Modifier) {
+fun FolderScreen(
+    viewModel: LauncherViewModel,
+    folder: FolderInfo,
+    appLaunch: AppLaunchTransition,
+    modifier: Modifier = Modifier,
+) {
     BackHandler(enabled = true) {
         if (viewModel.isEditMode) viewModel.cancelGrabOrExit() else viewModel.closeFolder()
     }
@@ -122,10 +128,10 @@ fun FolderScreen(viewModel: LauncherViewModel, folder: FolderInfo, modifier: Mod
             ) { slotIndex ->
                 val app = folder.items.getOrNull(slotIndex)
                 if (app != null) {
-                    AppBubble(
+                    LaunchableAppBubble(
                         app = app,
                         size = 92.dp,
-                        onClick = { viewModel.launchApp(app) },
+                        transition = appLaunch,
                         onLongClick = {
                             viewModel.enterEditModeAndGrab(SlotLocation.InFolder(folder.id, slotIndex))
                         },

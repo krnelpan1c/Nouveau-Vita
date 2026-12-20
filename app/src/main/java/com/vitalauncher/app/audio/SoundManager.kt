@@ -32,6 +32,8 @@ object SoundManager {
     private var editModeId = 0
     private var exitEditModeId = 0
     private var itemTapId = 0
+    private var iconSpinId = 0
+    private var iconSpinStreamId = 0 // Only accessed on sfxExecutor.
     private var launchAppId = 0
     private var returnHomeId = 0
     private var pageSwipeId = 0
@@ -74,6 +76,7 @@ object SoundManager {
         editModeId = pool.load(appContext, R.raw.edit_mode, 1)
         exitEditModeId = pool.load(appContext, R.raw.exit_edit_mode, 1)
         itemTapId = pool.load(appContext, R.raw.item_tap, 1)
+        iconSpinId = pool.load(appContext, R.raw.icon_spin, 1)
         launchAppId = pool.load(appContext, R.raw.launch_app, 1)
         returnHomeId = pool.load(appContext, R.raw.return_home, 1)
         pageSwipeId = pool.load(appContext, R.raw.page_swipe, 1)
@@ -191,7 +194,18 @@ object SoundManager {
     fun playEditMode() = play(editModeId)
     fun playExitEditMode() = play(exitEditModeId)
     fun playItemTap() = play(itemTapId)
+    fun playIconSpin() = play(iconSpinId) { iconSpinStreamId = it }
     fun playPageSwipe() = play(pageSwipeId)
+
+    fun stopIconSpin() {
+        val pool = soundPool ?: return
+        sfxExecutor.execute {
+            if (iconSpinStreamId != 0) {
+                runCatching { pool.stop(iconSpinStreamId) }
+                iconSpinStreamId = 0
+            }
+        }
+    }
 
     /** Call at the moment an app is actually launched (not when a folder opens). */
     fun notifyAppLaunched() {
@@ -220,12 +234,13 @@ object SoundManager {
         menuMusic = null
     }
 
-    private fun play(soundId: Int) {
+    private fun play(soundId: Int, onStarted: ((Int) -> Unit)? = null) {
         if (soundId == 0) return
         val pool = soundPool ?: return
         val vol = sfxVolume
         sfxExecutor.execute {
-            runCatching { pool.play(soundId, vol, vol, 1, 0, 1f) }
+            val stream = runCatching { pool.play(soundId, vol, vol, 1, 0, 1f) }.getOrDefault(0)
+            onStarted?.invoke(stream)
         }
     }
 }

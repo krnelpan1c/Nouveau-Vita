@@ -19,8 +19,9 @@ import com.vitalauncher.app.audio.SoundManager
 import com.vitalauncher.app.model.GridItem
 import com.vitalauncher.app.model.Page
 import com.vitalauncher.app.model.SlotLocation
-import com.vitalauncher.app.ui.components.AppBubble
+import com.vitalauncher.app.ui.components.AppLaunchTransition
 import com.vitalauncher.app.ui.components.FolderBubble
+import com.vitalauncher.app.ui.components.LaunchableAppBubble
 import com.vitalauncher.app.ui.components.PageGrid
 import com.vitalauncher.app.ui.components.PageIndicatorDots
 import com.vitalauncher.app.ui.components.STATUS_BAR_HEIGHT
@@ -36,7 +37,7 @@ import kotlinx.coroutines.launch
 private val BUBBLE_SIZE = 92.dp
 
 @Composable
-fun HomeScreen(viewModel: LauncherViewModel, modifier: Modifier = Modifier) {
+fun HomeScreen(viewModel: LauncherViewModel, appLaunch: AppLaunchTransition, modifier: Modifier = Modifier) {
     val pageCount = viewModel.pages.size
     val pagerState = rememberVitaPagerState(initialPage = 0, pageCount = pageCount)
 
@@ -107,6 +108,7 @@ fun HomeScreen(viewModel: LauncherViewModel, modifier: Modifier = Modifier) {
                 page = page,
                 pageIndex = pageIndex,
                 viewModel = viewModel,
+                appLaunch = appLaunch,
             )
         }
         HomePageIndicator(
@@ -124,6 +126,7 @@ private fun HomePageContent(
     page: Page,
     pageIndex: Int,
     viewModel: LauncherViewModel,
+    appLaunch: AppLaunchTransition,
 ) {
     val focusedSlotIndexProvider = remember(viewModel, pageIndex) {
         {
@@ -144,18 +147,15 @@ private fun HomePageContent(
         when (val item = page.slots.getOrNull(slotIndex)) {
             is GridItem.Entry -> {
                 val app = item.app
-                val onClick = remember(viewModel, app) {
-                    { viewModel.launchApp(app) }
-                }
                 val onLongClick = remember(viewModel, pageIndex, slotIndex) {
                     {
                         viewModel.enterEditModeAndGrab(SlotLocation.Home(pageIndex, slotIndex))
                     }
                 }
-                AppBubble(
+                LaunchableAppBubble(
                     app = app,
                     size = BUBBLE_SIZE,
-                    onClick = onClick,
+                    transition = appLaunch,
                     onLongClick = onLongClick,
                 )
             }

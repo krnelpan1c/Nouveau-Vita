@@ -50,7 +50,9 @@ import com.vitalauncher.app.model.FolderInfo
 import com.vitalauncher.app.model.GridItem
 import com.vitalauncher.app.model.NavDirection
 import com.vitalauncher.app.model.SlotLocation
+import com.vitalauncher.app.ui.components.AppLaunchTransition
 import com.vitalauncher.app.ui.components.FolderZoomLayer
+import com.vitalauncher.app.ui.components.LaunchBubbleOverlay
 import com.vitalauncher.app.ui.components.VitaStatusBar
 import com.vitalauncher.app.ui.screens.EditModeScreen
 import com.vitalauncher.app.ui.screens.FolderScreen
@@ -66,6 +68,10 @@ private const val KEY_SYSTEM_WALLPAPER = "system_wallpaper"
 class MainActivity : ComponentActivity() {
 
     private val viewModel: LauncherViewModel by viewModels()
+    private val appLaunch = AppLaunchTransition(
+        animationEnabled = { viewModel.launchAnimationEnabled },
+        onLaunch = { viewModel.launchApp(it) },
+    )
     private var earlySystemWallpaper = false
 
     private fun applyWallpaperFlag(enabled: Boolean) {
@@ -99,7 +105,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
-                VitaLauncherRoot(viewModel, earlySystemWallpaper) { applyWallpaperFlag(it) }
+                VitaLauncherRoot(viewModel, appLaunch, earlySystemWallpaper) { applyWallpaperFlag(it) }
             }
         }
         val uiTid = Process.myTid()
@@ -110,6 +116,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        appLaunch.reset()
         // The Home key was pressed again while some other screen was showing: collapse back to home.
         viewModel.resetToHome()
     }
@@ -124,6 +131,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        appLaunch.reset()
         PerformanceBooster.boostForResume()
         // Fires on cold start too, but the "returned home" chime only actually plays if an app
         // launch armed it — see SoundManager.notifyAppLaunched.
@@ -138,6 +146,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        // Cancel a pending tap on interruption, but keep the last frame during the app switch.
+        if (appLaunch.active?.handedOff == false) appLaunch.reset()
         viewModel.cancelPendingRecentsRefresh()
         // A launcher is "backgrounded" every time any other app opens, so this is the reliable
         // point to flush layout/wallpaper changes to disk before the process might be killed —
@@ -173,6 +183,14 @@ class MainActivity : ComponentActivity() {
     private var navLastFiredMs = 0L
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (appLaunch.active != null) {
+            if (event.keyCode == KeyEvent.KEYCODE_BUTTON_B && event.action == KeyEvent.ACTION_DOWN) {
+                appLaunch.reset()
+                return true
+            }
+            if (isConfirmKeyCode(event.keyCode) || directionForKeyCode(event.keyCode) != null) return true
+            return super.dispatchKeyEvent(event)
+        }
         directionForKeyCode(event.keyCode)?.let { direction ->
             when (event.action) {
                 KeyEvent.ACTION_DOWN -> tryNavigate(direction)
@@ -181,7 +199,7 @@ class MainActivity : ComponentActivity() {
             return true
         }
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && isConfirmKeyCode(event.keyCode)) {
-            viewModel.confirmFocused()
+            viewModel.confirmFocused(appLaunch::start)
             return true
         }
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && event.keyCode == KeyEvent.KEYCODE_BUTTON_Y) {
@@ -201,6 +219,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (event.source and android.view.InputDevice.SOURCE_JOYSTICK == android.view.InputDevice.SOURCE_JOYSTICK) {
+            if (appLaunch.active != null) return true
             val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
             val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
             val stickX = event.getAxisValue(MotionEvent.AXIS_X)
@@ -303,6 +322,7 @@ private data class EditContainer(
 @Composable
 private fun VitaLauncherRoot(
     viewModel: LauncherViewModel,
+    appLaunch: AppLaunchTransition,
     earlySystemWallpaper: Boolean,
     onWallpaperModeChanged: (Boolean) -> Unit,
 ) {
@@ -341,6 +361,10 @@ private fun VitaLauncherRoot(
                     var anyPressedLast = false
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (appLaunch.active != null) {
+                            event.changes.forEach { it.consume() }
+                            continue
+                        }
                         val anyPressed = event.changes.any { it.pressed }
                         if (anyPressed) {
                             if (!anyPressedLast || viewModel.showFocusRing) {
@@ -370,12 +394,13 @@ private fun VitaLauncherRoot(
         )
 
         // Layer 2: home icon grid + edit-mode overview.
-        HomeScreen(viewModel, modifier = Modifier.graphicsLayer {
+        HomeScreen(viewModel, appLaunch, modifier = Modifier.graphicsLayer {
             // Read in the draw phase so the zoom/fade animation doesn't recompose the whole home
             // grid on every frame.
             scaleX = homeScale
             scaleY = homeScale
             alpha = homeAlpha
+            translationX = -size.width * appLaunch.gridExit
         })
 
         AnimatedVisibility(
@@ -400,6 +425,7 @@ private fun VitaLauncherRoot(
             visible = viewModel.openFolder != null,
             originSlotIndex = viewModel.folderOriginSlotIndex,
             isEditMode = viewModel.isEditMode,
+            modifier = Modifier.graphicsLayer { translationX = -size.width * appLaunch.gridExit },
         ) {
             lastFolder?.let { folder ->
                 // Same fade used for the home grid underneath its own edit-mode overview: without
@@ -410,7 +436,7 @@ private fun VitaLauncherRoot(
                     animationSpec = tween(200),
                     label = "folderFade",
                 )
-                FolderScreen(viewModel = viewModel, folder = folder, modifier = Modifier.graphicsLayer { alpha = folderAlpha })
+                FolderScreen(viewModel, folder, appLaunch, modifier = Modifier.graphicsLayer { alpha = folderAlpha })
 
                 AnimatedVisibility(
                     visible = viewModel.isEditMode,
@@ -465,6 +491,8 @@ private fun VitaLauncherRoot(
                 Text(text = toastMessage.orEmpty(), color = Color.White, fontSize = 14.sp)
             }
         }
+
+        LaunchBubbleOverlay(appLaunch)
 
         // Layer 4: status bar, fixed on top, always present, never scaled or animated.
         VitaStatusBar(

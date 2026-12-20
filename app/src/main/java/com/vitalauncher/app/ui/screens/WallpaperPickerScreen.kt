@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -62,6 +63,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,7 +96,7 @@ private enum class CustomizePage(val depth: Int, val title: String) {
  * settings: a centered title and a list of icon + label rows with dividers and right-pointing
  * arrows, drawn over the launcher's dark translucent backdrop.
  *
- * Customize -> Background (Gradient list / system Wallpaper) and Music (Default / custom / Add).
+ * The launch animation and its spin sound share a single checkbox on the main page.
  */
 @Composable
 fun WallpaperPickerScreen(viewModel: LauncherViewModel, modifier: Modifier = Modifier) {
@@ -172,6 +178,15 @@ fun WallpaperPickerScreen(viewModel: LauncherViewModel, modifier: Modifier = Mod
                             SettingsRow(Icons.Filled.VolumeUp, "Audio Mix", showArrow = true) {
                                 page = CustomizePage.AUDIO_MIX
                             }
+                        }
+                        item {
+                            SettingsRow(
+                                icon = Icons.Filled.Animation,
+                                label = "Launch Animation",
+                                showCheckbox = true,
+                                checked = viewModel.launchAnimationEnabled,
+                                onClick = viewModel::toggleLaunchAnimation,
+                            )
                         }
                     }
 
@@ -419,6 +434,12 @@ private fun SettingsRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(if (pressed) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                .semantics {
+                    if (showCheckbox) {
+                        role = Role.Checkbox
+                        toggleableState = ToggleableState(checked)
+                    }
+                }
                 .clickable(interactionSource = interaction, indication = null) {
                     SoundManager.playItemTap()
                     onClick()

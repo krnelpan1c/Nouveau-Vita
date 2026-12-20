@@ -230,6 +230,7 @@ fun AppBubble(
     app: AppInfo,
     size: Dp,
     modifier: Modifier = Modifier,
+    bubbleModifier: Modifier = Modifier,
     showLabel: Boolean = true,
     isGrabbed: Boolean = false,
     onClick: (() -> Unit)? = null,
@@ -240,7 +241,7 @@ fun AppBubble(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         BubbleShell(
-            modifier = Modifier.size(size),
+            modifier = Modifier.size(size).then(bubbleModifier),
             isGrabbed = isGrabbed,
             onClick = onClick,
             onLongClick = onLongClick,

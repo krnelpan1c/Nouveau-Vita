@@ -6,6 +6,7 @@ import org.json.JSONObject
 
 private const val PREFS_NAME = "vita_launcher_state"
 private const val KEY_LAYOUT = "layout_v1"
+private const val KEY_LAUNCH_ANIMATION = "launch_animation"
 private const val SCHEMA_VERSION = 1
 
 /**
@@ -16,6 +17,13 @@ private const val SCHEMA_VERSION = 1
  * against a freshly-loaded app list on read, so uninstalled apps just drop out quietly.
  */
 object LauncherStateStore {
+
+    fun launchAnimationEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_LAUNCH_ANIMATION, true)
+
+    fun setLaunchAnimationEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_LAUNCH_ANIMATION, enabled).apply()
+    }
 
     data class Restored(
         val pages: List<List<GridItem?>>,

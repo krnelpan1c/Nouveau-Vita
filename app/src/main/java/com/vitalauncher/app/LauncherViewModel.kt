@@ -81,7 +81,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private var dropSafetyJob: Job? = null
     private var recentsRefreshJob: Job? = null
 
-    // --- Background / wallpaper ---
+    // --- Customize ---
+    var launchAnimationEnabled by mutableStateOf(LauncherStateStore.launchAnimationEnabled(application))
+        private set
+
+    fun toggleLaunchAnimation() {
+        launchAnimationEnabled = !launchAnimationEnabled
+        LauncherStateStore.setLaunchAnimationEnabled(getApplication(), launchAnimationEnabled)
+    }
+
     var wallpaperPickerOpen by mutableStateOf(false)
         private set
     var backgroundMode by mutableStateOf(BackgroundMode.GRADIENT)
@@ -156,10 +164,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     /** Launches [app], plays the launch sound, and bumps it to the front of [recentApps]. */
-    fun launchApp(app: AppInfo) {
+    fun launchApp(app: AppInfo): Boolean {
+        if (!AppRepository.launch(getApplication(), app)) {
+            toast = if (app.isShortcut) "Can't open this shortcut" else "Can't open ${app.label}"
+            return false
+        }
         SoundManager.notifyAppLaunched()
         recordRecentApp(app)
-        AppRepository.launch(getApplication(), app)
+        return true
     }
 
     private fun recordRecentApp(app: AppInfo) {
@@ -841,7 +853,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     /** Activates whatever the D-pad/stick cursor is currently sitting on (a face-button press). */
-    fun confirmFocused() {
+    fun confirmFocused(onLaunch: (AppInfo) -> Unit) {
         finalizePendingDrop()
         val location = focusedSlot ?: return
         if (isEditMode) {
@@ -857,7 +869,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             return
         }
         when (val item = slotAt(location)) {
-            is GridItem.Entry -> launchApp(item.app)
+            is GridItem.Entry -> onLaunch(item.app)
             is GridItem.FolderEntry -> showFolder(item.folder, location.slotIndexInGrid)
             null -> {}
         }

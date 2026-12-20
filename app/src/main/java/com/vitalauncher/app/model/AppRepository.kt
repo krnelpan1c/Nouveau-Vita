@@ -1,5 +1,6 @@
 package com.vitalauncher.app.model
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
@@ -136,22 +137,29 @@ object AppRepository {
         }
     }
 
-    fun launch(context: Context, app: AppInfo) {
+    fun launch(context: Context, app: AppInfo): Boolean {
         if (app.shortcutId != null) {
-            try {
-                context.getSystemService(LauncherApps::class.java)
-                    ?.startShortcut(app.packageName, app.shortcutId, null, null, Process.myUserHandle())
+            return try {
+                val launcher = context.getSystemService(LauncherApps::class.java) ?: return false
+                launcher.startShortcut(app.packageName, app.shortcutId, null, null, Process.myUserHandle())
+                true
             } catch (e: Exception) {
-                android.widget.Toast.makeText(context, "Can't open this shortcut", android.widget.Toast.LENGTH_SHORT).show()
+                false
             }
-            return
         }
         val intent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
             component = android.content.ComponentName(app.packageName, app.activityClassName)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
-        context.startActivity(intent)
+        return try {
+            context.startActivity(intent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
     }
 
     fun openAppInfo(context: Context, app: AppInfo) {
