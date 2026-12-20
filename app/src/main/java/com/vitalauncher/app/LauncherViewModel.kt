@@ -1,19 +1,23 @@
 package com.vitalauncher.app
 
 import android.app.Application
+import android.net.Uri
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vitalauncher.app.audio.SoundManager
 import com.vitalauncher.app.model.AppInfo
 import com.vitalauncher.app.model.AppRepository
 import com.vitalauncher.app.model.BackgroundMode
+import com.vitalauncher.app.model.CustomIconStore
 import com.vitalauncher.app.model.FolderInfo
 import com.vitalauncher.app.model.GridItem
 import com.vitalauncher.app.model.LauncherStateStore
@@ -25,12 +29,15 @@ import com.vitalauncher.app.model.ROW_SLOT_COUNTS
 import com.vitalauncher.app.model.SLOTS_PER_PAGE
 import com.vitalauncher.app.model.SlotLocation
 import com.vitalauncher.app.recents.ShizukuRecentsClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -47,6 +54,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val recentApps: SnapshotStateList<AppInfo> = mutableStateListOf()
 
     private var appsByPackage: Map<String, AppInfo> = emptyMap()
+
+    private val iconStore = CustomIconStore(application)
+    private val iconLock = Mutex()
+    private val iconOverrides = mutableStateMapOf<String, ImageBitmap>()
+    val customIcons: Map<String, ImageBitmap> get() = iconOverrides
 
     var currentPageIndex by mutableStateOf(0)
         private set
@@ -153,7 +165,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         ShizukuRecentsClient.release()
     }
 
-    private fun indexLoadedApps(apps: List<AppInfo>) {
+    fun showPickerUnavailable() {
+        toast = "Image picker unavailable"
+    }
+
+    fun setCustomIcon(key: String, uri: Uri?) {
+        viewModelScope.launch {
+            iconLock.withLock {
+                try {
+                    val icon = iconStore.update(key, uri)
+                    if (icon == null) iconOverrides.remove(key) else iconOverrides[key] = icon
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    toast = "Couldn't update icon"
+                }
+            }
+        }
+    }
+
+    private suspend fun indexLoadedApps(apps: List<AppInfo>) {
+        iconLock.withLock {
+            iconOverrides.putAll(iconStore.load(apps.filter { it.key !in iconOverrides }))
+        }
         val byPkg = LinkedHashMap<String, AppInfo>(apps.size)
         for (app in apps) {
             if (!app.isShortcut && app.packageName !in byPkg) {

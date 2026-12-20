@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -225,6 +226,18 @@ fun BubbleShell(
     }
 }
 
+internal val LocalCustomIcons = staticCompositionLocalOf<Map<String, ImageBitmap>> { emptyMap() }
+
+@Composable
+internal fun AppIcon(app: AppInfo) {
+    Image(
+        bitmap = LocalCustomIcons.current[app.key] ?: app.icon,
+        contentDescription = app.label,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize(),
+    )
+}
+
 @Composable
 fun AppBubble(
     app: AppInfo,
@@ -246,12 +259,7 @@ fun AppBubble(
             onClick = onClick,
             onLongClick = onLongClick,
         ) {
-            Image(
-                bitmap = app.icon,
-                contentDescription = app.label,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+            AppIcon(app)
         }
         if (showLabel) {
             Text(
@@ -334,12 +342,7 @@ private fun FolderPreviewGrid(folder: FolderInfo, modifier: Modifier = Modifier)
                     .align(Alignment.TopStart)
                     .offset(x = cell * col, y = cell * row),
             ) {
-                Image(
-                    bitmap = app.icon,
-                    contentDescription = app.label,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                AppIcon(app)
             }
         }
     }

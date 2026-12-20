@@ -32,13 +32,14 @@
             </intent-filter>
         </activity>
 
-        <!-- Receives "Add to Home screen" requests from other apps while we're the default launcher. -->
+        <!-- Keep system pin requests in a separate task so they can't bring up or clear Home. -->
         <activity
             android:name=".PinShortcutActivity"
             android:exported="true"
             android:excludeFromRecents="true"
             android:noHistory="true"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT" />
             </intent-filter>

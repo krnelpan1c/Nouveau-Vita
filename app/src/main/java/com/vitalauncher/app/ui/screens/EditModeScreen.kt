@@ -43,10 +43,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vitalauncher.app.LauncherViewModel
@@ -86,6 +85,7 @@ fun EditModeScreen(
     slotAt: (pageIndex: Int, slotIndex: Int) -> GridItem?,
     locationAt: (pageIndex: Int, slotIndex: Int) -> SlotLocation,
     allowAddPage: Boolean,
+    onCustomizeIcon: (String) -> Unit,
     onAddPage: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -383,11 +383,6 @@ fun EditModeScreen(
             )
         }
 
-        val density = LocalDensity.current
-        // Matches BubbleContextMenu's own fixed width — needed here to anchor its top-right
-        // corner (rather than its top-left) at the badge, since that's the corner it visually
-        // grows from.
-        val menuWidthPx = with(density) { 180.dp.roundToPx() }
         val menuAnchor = if (activeMenuLocation != null) {
             val coords = badgeCoords[activeMenuLocation]
             if (coords != null && coords.isAttached) {
@@ -412,11 +407,15 @@ fun EditModeScreen(
                 animationSpec = tween(140),
             ),
             modifier = if (menuAnchor != null) {
-                Modifier.offset {
-                    IntOffset(
-                        (menuAnchor.x.roundToInt() - menuWidthPx).coerceAtLeast(0),
-                        menuAnchor.y.roundToInt(),
-                    )
+                // Keep all rows reachable even when the badge is on the bottom row.
+                Modifier.layout { measurable, constraints ->
+                    val menu = measurable.measure(constraints)
+                    layout(menu.width, menu.height) {
+                        menu.place(
+                            (menuAnchor.x.roundToInt() - menu.width).coerceIn(0, constraints.maxWidth - menu.width),
+                            menuAnchor.y.roundToInt().coerceIn(0, constraints.maxHeight - menu.height),
+                        )
+                    }
                 }
             } else {
                 Modifier.align(Alignment.Center)
@@ -428,14 +427,18 @@ fun EditModeScreen(
                     is SlotLocation.Home -> location.pageIndex to location.slotIndex
                     is SlotLocation.InFolder -> 0 to location.slotIndex
                 }
-                val menuItem = slotAt(menuPage, menuSlot)
-                val canShowInfo = menuItem is GridItem.Entry
+                val app = (slotAt(menuPage, menuSlot) as? GridItem.Entry)?.app
                 BubbleContextMenu(
-                    canShowInformation = canShowInfo,
-                    informationLabel = if ((menuItem as? GridItem.Entry)?.app?.isShortcut == true) "Remove" else "Information",
+                    showAppActions = app != null,
+                    informationLabel = if (app?.isShortcut == true) "Remove" else "Information",
                     onCreateFolder = {
                         SoundManager.playItemTap()
                         viewModel.onCreateFolderRequested(location)
+                    },
+                    onCustomizeIcon = {
+                        SoundManager.playItemTap()
+                        viewModel.dismissContextMenu()
+                        if (app != null) onCustomizeIcon(app.key)
                     },
                     onInformation = {
                         SoundManager.playItemTap()

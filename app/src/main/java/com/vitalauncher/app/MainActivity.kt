@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,7 +54,9 @@ import com.vitalauncher.app.model.SlotLocation
 import com.vitalauncher.app.ui.components.AppLaunchTransition
 import com.vitalauncher.app.ui.components.FolderZoomLayer
 import com.vitalauncher.app.ui.components.LaunchBubbleOverlay
+import com.vitalauncher.app.ui.components.LocalCustomIcons
 import com.vitalauncher.app.ui.components.VitaStatusBar
+import com.vitalauncher.app.ui.components.rememberIconPicker
 import com.vitalauncher.app.ui.screens.EditModeScreen
 import com.vitalauncher.app.ui.screens.FolderScreen
 import com.vitalauncher.app.ui.screens.HomeScreen
@@ -105,7 +108,9 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
-                VitaLauncherRoot(viewModel, appLaunch, earlySystemWallpaper) { applyWallpaperFlag(it) }
+                CompositionLocalProvider(LocalCustomIcons provides viewModel.customIcons) {
+                    VitaLauncherRoot(viewModel, appLaunch, earlySystemWallpaper) { applyWallpaperFlag(it) }
+                }
             }
         }
         val uiTid = Process.myTid()
@@ -338,6 +343,7 @@ private fun VitaLauncherRoot(
         viewModel.openFolder?.let { lastFolder = it }
     }
 
+    val customizeIcon = rememberIconPicker(viewModel)
     val homeInEditMode = viewModel.isEditMode && viewModel.openFolder == null
     val homeScale by animateFloatAsState(
         targetValue = if (homeInEditMode) 0.92f else 1f,
@@ -415,6 +421,7 @@ private fun VitaLauncherRoot(
                 slotAt = container.slotAt,
                 locationAt = container.locationAt,
                 allowAddPage = container.allowAddPage,
+                onCustomizeIcon = customizeIcon,
                 onAddPage = { viewModel.addPage() },
             )
         }
@@ -450,6 +457,7 @@ private fun VitaLauncherRoot(
                         slotAt = container.slotAt,
                         locationAt = container.locationAt,
                         allowAddPage = container.allowAddPage,
+                        onCustomizeIcon = customizeIcon,
                     )
                 }
             }

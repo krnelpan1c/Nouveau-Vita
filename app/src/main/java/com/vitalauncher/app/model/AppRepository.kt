@@ -8,9 +8,11 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
+import android.media.ExifInterface
 import android.os.Process
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -21,7 +23,7 @@ import kotlinx.coroutines.withContext
 /** Queries the Android package manager for launchable apps, excluding this launcher itself. */
 object AppRepository {
 
-    private const val ICON_SIZE_PX = 192
+    internal const val ICON_SIZE_PX = 192
 
     suspend fun loadLaunchableApps(context: Context): List<AppInfo> = withContext(Dispatchers.IO) {
         val pm = context.packageManager
@@ -50,18 +52,40 @@ object AppRepository {
 
     /** Renders [drawable] into a pre-clipped anti-aliased circular [ImageBitmap] once on a worker
      * thread, eliminating per-bubble GPU stencil/path clip operations during 120 Hz scrolling. */
-    private fun toCircularImageBitmap(drawable: Drawable, sizePx: Int = ICON_SIZE_PX): ImageBitmap {
-        val src = drawable.toBitmap(width = sizePx, height = sizePx, config = Bitmap.Config.ARGB_8888)
+    private fun toCircularImageBitmap(drawable: Drawable): ImageBitmap {
+        val src = drawable.toBitmap(ICON_SIZE_PX, ICON_SIZE_PX, Bitmap.Config.ARGB_8888)
+        return circularIcon(src).asImageBitmap()
+    }
+
+    /** Scale both axes equally until the shorter edge fills the circle, then crop around center. */
+    internal fun circularIcon(src: Bitmap, orientation: Int = ExifInterface.ORIENTATION_NORMAL): Bitmap {
+        val sizePx = ICON_SIZE_PX
         val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            shader = BitmapShader(src, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-        }
         val radius = sizePx / 2f
-        canvas.drawCircle(radius, radius, radius, paint)
-        src.recycle()
+        canvas.translate(radius, radius)
+        when (orientation) {
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> canvas.scale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> canvas.scale(1f, -1f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> canvas.rotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_90 -> canvas.rotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> canvas.rotate(270f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> { canvas.rotate(90f); canvas.scale(1f, -1f) }
+            ExifInterface.ORIENTATION_TRANSVERSE -> { canvas.rotate(90f); canvas.scale(-1f, 1f) }
+        }
+        val scale = sizePx.toFloat() / minOf(src.width, src.height)
+        val transform = Matrix().apply {
+            setTranslate(-src.width / 2f, -src.height / 2f)
+            postScale(scale, scale)
+        }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            shader = BitmapShader(src, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+                setLocalMatrix(transform)
+            }
+        }
+        canvas.drawCircle(0f, 0f, radius, paint)
         out.prepareToDraw()
-        return out.asImageBitmap()
+        return out
     }
 
     /** A cheap fingerprint of what's installed/pinned right now (no icon decoding), so callers can
