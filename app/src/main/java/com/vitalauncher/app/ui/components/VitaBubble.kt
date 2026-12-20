@@ -48,6 +48,8 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
+internal val GRID_BUBBLE_SIZE = 92.dp
+
 /**
  * Process-wide cache of pre-rendered bubble drop shadows and circular glass-sphere gloss overlays,
  * keyed by pixel diameter. Every bubble on screen shares the exact same 2–3 cached bitmaps,

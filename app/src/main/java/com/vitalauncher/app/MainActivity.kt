@@ -55,7 +55,9 @@ import com.vitalauncher.app.ui.components.AppLaunchTransition
 import com.vitalauncher.app.ui.components.FolderZoomLayer
 import com.vitalauncher.app.ui.components.LaunchBubbleOverlay
 import com.vitalauncher.app.ui.components.LocalCustomIcons
+import com.vitalauncher.app.ui.components.LocalShowMenuFocus
 import com.vitalauncher.app.ui.components.VitaStatusBar
+import com.vitalauncher.app.ui.components.isNavigationPress
 import com.vitalauncher.app.ui.components.rememberIconPicker
 import com.vitalauncher.app.ui.screens.EditModeScreen
 import com.vitalauncher.app.ui.screens.FolderScreen
@@ -108,7 +110,10 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
-                CompositionLocalProvider(LocalCustomIcons provides viewModel.customIcons) {
+                CompositionLocalProvider(
+                    LocalCustomIcons provides viewModel.customIcons,
+                    LocalShowMenuFocus provides viewModel.showFocusRing,
+                ) {
                     VitaLauncherRoot(viewModel, appLaunch, earlySystemWallpaper) { applyWallpaperFlag(it) }
                 }
             }
@@ -186,6 +191,8 @@ class MainActivity : ComponentActivity() {
     private var navDirectionHeld: NavDirection? = null
     private var navHeldSinceMs = 0L
     private var navLastFiredMs = 0L
+    private val menuOpen: Boolean
+        get() = viewModel.wallpaperPickerOpen || viewModel.contextMenuFor != null
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (appLaunch.active != null) {
@@ -196,12 +203,25 @@ class MainActivity : ComponentActivity() {
             if (isConfirmKeyCode(event.keyCode) || directionForKeyCode(event.keyCode) != null) return true
             return super.dispatchKeyEvent(event)
         }
+        if (event.isNavigationPress()) viewModel.onButtonInteraction()
         directionForKeyCode(event.keyCode)?.let { direction ->
             when (event.action) {
                 KeyEvent.ACTION_DOWN -> tryNavigate(direction)
                 KeyEvent.ACTION_UP -> if (navDirectionHeld == direction) navDirectionHeld = null
             }
             return true
+        }
+        if (menuOpen) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_ESCAPE -> {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                        onBackPressedDispatcher.onBackPressed()
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y -> return true
+            }
+            return super.dispatchKeyEvent(event)
         }
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && isConfirmKeyCode(event.keyCode)) {
             viewModel.confirmFocused(appLaunch::start)
@@ -232,7 +252,12 @@ class MainActivity : ComponentActivity() {
             val x = if (abs(hatX) > 0.5f) hatX else stickX
             val y = if (abs(hatY) > 0.5f) hatY else stickY
             val direction = directionForStick(x, y)
-            if (direction != null) tryNavigate(direction) else navDirectionHeld = null
+            if (direction != null) {
+                viewModel.onButtonInteraction()
+                tryNavigate(direction)
+            } else {
+                navDirectionHeld = null
+            }
             return true
         }
         return super.onGenericMotionEvent(event)
@@ -268,6 +293,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun navigate(direction: NavDirection) {
+        if (!menuOpen) {
+            viewModel.moveFocus(direction)
+            return
+        }
+        // Send both stick and D-pad steps to the focused Compose row, bypassing grid dispatch.
+        val code = when (direction) {
+            NavDirection.UP -> KeyEvent.KEYCODE_DPAD_UP
+            NavDirection.DOWN -> KeyEvent.KEYCODE_DPAD_DOWN
+            NavDirection.LEFT -> KeyEvent.KEYCODE_DPAD_LEFT
+            NavDirection.RIGHT -> KeyEvent.KEYCODE_DPAD_RIGHT
+        }
+        super.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+        super.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+    }
+
     /** Fires [direction] immediately on a fresh press, then throttles repeats while held so the
      * cursor doesn't fly across the grid faster than it can visibly glide. */
     private fun tryNavigate(direction: NavDirection) {
@@ -276,13 +317,13 @@ class MainActivity : ComponentActivity() {
             navDirectionHeld = direction
             navHeldSinceMs = now
             navLastFiredMs = now
-            viewModel.moveFocus(direction)
+            navigate(direction)
             return
         }
         val requiredGap = if (now - navHeldSinceMs < NAV_INITIAL_DELAY_MS) Long.MAX_VALUE else NAV_REPEAT_MS
         if (now - navLastFiredMs >= requiredGap) {
             navLastFiredMs = now
-            viewModel.moveFocus(direction)
+            navigate(direction)
         }
     }
 
@@ -399,6 +440,9 @@ private fun VitaLauncherRoot(
             },
         )
 
+        // Recents is also available over folders, edit mode, and Customize.
+        val slideOut = Modifier.graphicsLayer { translationX = -size.width * appLaunch.gridExit }
+
         // Layer 2: home icon grid + edit-mode overview.
         HomeScreen(viewModel, appLaunch, modifier = Modifier.graphicsLayer {
             // Read in the draw phase so the zoom/fade animation doesn't recompose the whole home
@@ -411,6 +455,7 @@ private fun VitaLauncherRoot(
 
         AnimatedVisibility(
             visible = homeInEditMode,
+            modifier = slideOut,
             enter = scaleIn(initialScale = 0.85f, animationSpec = tween(260)) + fadeIn(tween(200)),
             exit = scaleOut(targetScale = 0.85f, animationSpec = tween(220)) + fadeOut(tween(180)),
         ) {
@@ -432,7 +477,7 @@ private fun VitaLauncherRoot(
             visible = viewModel.openFolder != null,
             originSlotIndex = viewModel.folderOriginSlotIndex,
             isEditMode = viewModel.isEditMode,
-            modifier = Modifier.graphicsLayer { translationX = -size.width * appLaunch.gridExit },
+            modifier = slideOut,
         ) {
             lastFolder?.let { folder ->
                 // Same fade used for the home grid underneath its own edit-mode overview: without
@@ -466,6 +511,7 @@ private fun VitaLauncherRoot(
         // Layer 3.5: the fullscreen wallpaper/color picker, opened from edit mode.
         AnimatedVisibility(
             visible = viewModel.wallpaperPickerOpen,
+            modifier = slideOut,
             enter = fadeIn(tween(200)),
             exit = fadeOut(tween(180)),
         ) {
@@ -509,7 +555,7 @@ private fun VitaLauncherRoot(
                 SoundManager.playItemTap()
                 viewModel.resetToHome()
             },
-            onRecentAppClick = { app -> viewModel.launchApp(app) },
+            onRecentAppClick = appLaunch::startRecent,
         )
     }
 }

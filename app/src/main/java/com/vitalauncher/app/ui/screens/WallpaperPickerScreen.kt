@@ -18,6 +18,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -31,9 +32,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -76,9 +77,12 @@ import androidx.compose.ui.unit.sp
 import com.vitalauncher.app.LauncherViewModel
 import com.vitalauncher.app.audio.SoundManager
 import com.vitalauncher.app.model.BackgroundMode
+import com.vitalauncher.app.ui.components.MenuFocus
 import com.vitalauncher.app.ui.components.STATUS_BAR_HEIGHT
+import com.vitalauncher.app.ui.components.rememberMenuFocus
 import com.vitalauncher.app.ui.theme.VitaColorThemes
 import com.vitalauncher.app.ui.theme.vitaSkyBrush
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -111,7 +115,9 @@ fun WallpaperPickerScreen(viewModel: LauncherViewModel, modifier: Modifier = Mod
         }
     }
 
-    BackHandler(enabled = true) { goBack() }
+    BackHandler(enabled = viewModel.wallpaperPickerOpen) { goBack() }
+    // Keep the invoking row across submenu visits, even after its page leaves composition.
+    val rootFocus = rememberMenuFocus(4, viewModel.wallpaperPickerOpen && page == CustomizePage.ROOT)
 
     val blockTouchesInteractionSource = remember { MutableInteractionSource() }
     Box(
@@ -162,35 +168,30 @@ fun WallpaperPickerScreen(viewModel: LauncherViewModel, modifier: Modifier = Mod
                 label = "customizePage",
                 modifier = Modifier.fillMaxSize(),
             ) { current ->
+                val active = viewModel.wallpaperPickerOpen && current == page
                 when (current) {
-                    CustomizePage.ROOT -> ListColumn {
-                        item {
-                            SettingsRow(Icons.Filled.Image, "Background", showArrow = true) {
-                                page = CustomizePage.BACKGROUND
-                            }
+                    CustomizePage.ROOT -> ListColumn(rootFocus) {
+                        rootFocus.SettingsRow(0, Icons.Filled.Image, "Background", showArrow = true) {
+                            page = CustomizePage.BACKGROUND
                         }
-                        item {
-                            SettingsRow(Icons.Filled.LibraryMusic, "Music", showArrow = true) {
-                                page = CustomizePage.MUSIC
-                            }
+                        rootFocus.SettingsRow(1, Icons.Filled.LibraryMusic, "Music", showArrow = true) {
+                            page = CustomizePage.MUSIC
                         }
-                        item {
-                            SettingsRow(Icons.Filled.VolumeUp, "Audio Mix", showArrow = true) {
-                                page = CustomizePage.AUDIO_MIX
-                            }
+                        rootFocus.SettingsRow(2, Icons.Filled.VolumeUp, "Audio Mix", showArrow = true) {
+                            page = CustomizePage.AUDIO_MIX
                         }
-                        item {
-                            SettingsRow(
-                                icon = Icons.Filled.Animation,
-                                label = "Launch Animation",
-                                showCheckbox = true,
-                                checked = viewModel.launchAnimationEnabled,
-                                onClick = viewModel::toggleLaunchAnimation,
-                            )
-                        }
+                        rootFocus.SettingsRow(
+                            index = 3,
+                            icon = Icons.Filled.Animation,
+                            label = "Launch Animation",
+                            showCheckbox = true,
+                            checked = viewModel.launchAnimationEnabled,
+                            onClick = viewModel::toggleLaunchAnimation,
+                        )
                     }
 
                     CustomizePage.BACKGROUND -> BackgroundList(
+                        active = active,
                         viewModel = viewModel,
                         onOpenGradients = { page = CustomizePage.GRADIENT },
                         onOpenSystemPicker = {
@@ -202,9 +203,9 @@ fun WallpaperPickerScreen(viewModel: LauncherViewModel, modifier: Modifier = Mod
                         },
                     )
 
-                    CustomizePage.GRADIENT -> GradientList(viewModel)
-                    CustomizePage.MUSIC -> MusicList()
-                    CustomizePage.AUDIO_MIX -> AudioMixList()
+                    CustomizePage.GRADIENT -> GradientList(viewModel, active)
+                    CustomizePage.MUSIC -> MusicList(active)
+                    CustomizePage.AUDIO_MIX -> AudioMixList(active)
                 }
             }
         }
@@ -213,53 +214,55 @@ fun WallpaperPickerScreen(viewModel: LauncherViewModel, modifier: Modifier = Mod
 
 /** A centered, width-limited list area so rows don't stretch edge to edge on wide screens. */
 @Composable
-private fun ListColumn(content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+private fun ListColumn(focus: MenuFocus, content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        LazyColumn(
-            modifier = Modifier.fillMaxHeight().fillMaxWidth(0.88f),
-            content = content,
-        )
+        // These short lists need all focus targets attached, including offscreen gradients.
+        Box(Modifier.fillMaxHeight().fillMaxWidth(0.88f).verticalScroll(rememberScrollState())) {
+            Column(Modifier.fillMaxWidth().then(focus.cursor())) { content() }
+        }
     }
 }
 
 @Composable
 private fun BackgroundList(
+    active: Boolean,
     viewModel: LauncherViewModel,
     onOpenGradients: () -> Unit,
     onOpenSystemPicker: () -> Unit,
 ) {
-    ListColumn {
-        item {
-            SettingsRow(
-                icon = Icons.Filled.Palette,
-                label = "Gradient",
-                showArrow = true,
-                checked = viewModel.backgroundMode == BackgroundMode.GRADIENT,
-                onClick = onOpenGradients,
-            )
-        }
-        item {
-            SettingsRow(
-                icon = Icons.Filled.Wallpaper,
-                label = "Wallpaper",
-                showArrow = true,
-                checked = viewModel.backgroundMode == BackgroundMode.SYSTEM_WALLPAPER,
-                onClick = onOpenSystemPicker,
-            )
-        }
+    val focus = rememberMenuFocus(2, active)
+    ListColumn(focus) {
+        focus.SettingsRow(
+            index = 0,
+            icon = Icons.Filled.Palette,
+            label = "Gradient",
+            showArrow = true,
+            checked = viewModel.backgroundMode == BackgroundMode.GRADIENT,
+            onClick = onOpenGradients,
+        )
+        focus.SettingsRow(
+            index = 1,
+            icon = Icons.Filled.Wallpaper,
+            label = "Wallpaper",
+            showArrow = true,
+            checked = viewModel.backgroundMode == BackgroundMode.SYSTEM_WALLPAPER,
+            onClick = onOpenSystemPicker,
+        )
     }
 }
 
 @Composable
-private fun GradientList(viewModel: LauncherViewModel) {
+private fun GradientList(viewModel: LauncherViewModel, active: Boolean) {
     val selectedIndex = if (viewModel.backgroundMode == BackgroundMode.GRADIENT) {
         viewModel.colorThemeIndex
     } else {
         -1
     }
-    ListColumn {
-        items(VitaColorThemes.size) { index ->
-            SettingsRow(
+    val focus = rememberMenuFocus(VitaColorThemes.size, active, selectedIndex)
+    ListColumn(focus) {
+        repeat(VitaColorThemes.size) { index ->
+            focus.SettingsRow(
+                index = index,
                 label = VitaColorThemes[index].label,
                 leading = {
                     Box(
@@ -280,7 +283,7 @@ private fun GradientList(viewModel: LauncherViewModel) {
 }
 
 @Composable
-private fun MusicList() {
+private fun MusicList(active: Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var isCustom by remember { mutableStateOf(SoundManager.isCustomMusic(context)) }
@@ -300,102 +303,111 @@ private fun MusicList() {
         }
     }
 
-    ListColumn {
-        item {
-            SettingsRow(
+    val saved = customName
+    val addIndex = if (saved == null) 1 else 2
+    val focus = rememberMenuFocus(addIndex + 1, active, if (isCustom && saved != null) 1 else 0)
+    ListColumn(focus) {
+        focus.SettingsRow(
+            index = 0,
+            icon = Icons.Filled.MusicNote,
+            label = "Default",
+            checked = !isCustom,
+            showCheckbox = true,
+            onClick = {
+                SoundManager.useDefaultMusic(context)
+                isCustom = false
+            },
+        )
+        if (saved != null) {
+            focus.SettingsRow(
+                index = 1,
                 icon = Icons.Filled.MusicNote,
-                label = "Default",
-                checked = !isCustom,
+                label = saved,
+                checked = isCustom,
                 showCheckbox = true,
                 onClick = {
-                    SoundManager.useDefaultMusic(context)
-                    isCustom = false
+                    SoundManager.useCustomMusic(context)
+                    isCustom = SoundManager.isCustomMusic(context)
                 },
             )
         }
-        val saved = customName
-        if (saved != null) {
-            item {
-                SettingsRow(
-                    icon = Icons.Filled.MusicNote,
-                    label = saved,
-                    checked = isCustom,
-                    showCheckbox = true,
-                    onClick = {
-                        SoundManager.useCustomMusic(context)
-                        isCustom = SoundManager.isCustomMusic(context)
-                    },
-                )
-            }
-        }
-        item {
-            SettingsRow(
-                icon = Icons.Filled.Add,
-                label = "Add",
-                showArrow = true,
-                onClick = { picker.launch(arrayOf("audio/*")) },
-            )
-        }
+        focus.SettingsRow(
+            index = addIndex,
+            icon = Icons.Filled.Add,
+            label = "Add",
+            showArrow = true,
+            onClick = { picker.launch(arrayOf("audio/*")) },
+        )
     }
 }
 
 @Composable
-private fun AudioMixList() {
+private fun AudioMixList(active: Boolean) {
     val context = LocalContext.current
     var music by remember { mutableStateOf(SoundManager.getMusicVolume()) }
     var sfx by remember { mutableStateOf(SoundManager.getSfxVolume()) }
 
-    ListColumn {
-        item {
-            VolumeSliderRow(
-                icon = Icons.Filled.MusicNote,
-                label = "Music",
-                value = music,
-                onValueChange = {
-                    music = it
-                    SoundManager.setMusicVolume(context, it)
-                },
-            )
-        }
-        item {
-            VolumeSliderRow(
-                icon = Icons.Filled.VolumeUp,
-                label = "Sound Effects",
-                value = sfx,
-                onValueChange = {
-                    sfx = it
-                    SoundManager.setSfxVolume(context, it)
-                },
-                // Play a sample when the finger lifts so the new level can be heard.
-                onValueChangeFinished = { SoundManager.playSfxPreview() },
-            )
-        }
+    val focus = rememberMenuFocus(2, active)
+    ListColumn(focus) {
+        focus.VolumeSliderRow(
+            index = 0,
+            icon = Icons.Filled.MusicNote,
+            label = "Music",
+            value = music,
+            onValueChange = {
+                music = it
+                SoundManager.setMusicVolume(context, it)
+            },
+        )
+        focus.VolumeSliderRow(
+            index = 1,
+            icon = Icons.Filled.VolumeUp,
+            label = "Sound Effects",
+            value = sfx,
+            onValueChange = {
+                sfx = it
+                SoundManager.setSfxVolume(context, it)
+            },
+            onValueChangeFinished = { SoundManager.playSfxPreview() },
+        )
     }
 }
 
 @Composable
-private fun VolumeSliderRow(
+private fun MenuFocus.VolumeSliderRow(
+    index: Int,
     icon: ImageVector,
     label: String,
     value: Float,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit = {},
 ) {
-    Column {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+    Column(measureRow(index)) {
+        Column(
+            Modifier.fillMaxWidth()
+                .then(item(index, onAdjust = { step ->
+                    onValueChange((value + step * 0.05f).coerceIn(0f, 1f))
+                    onValueChangeFinished()
+                }))
+                .focusable()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
                 Spacer(Modifier.width(16.dp))
                 Text(text = label, color = Color.White, fontSize = 18.sp, modifier = Modifier.weight(1f))
                 Text(
-                    text = "${(value * 100).toInt()}%",
+                    text = "${(value * 100).roundToInt()}%",
                     color = Color.White.copy(alpha = 0.8f),
                     fontSize = 16.sp,
                 )
             }
             Slider(
                 value = value,
-                onValueChange = onValueChange,
+                onValueChange = {
+                    select(index)
+                    onValueChange(it)
+                },
                 onValueChangeFinished = onValueChangeFinished,
                 colors = SliderDefaults.colors(
                     thumbColor = Color.White,
@@ -418,7 +430,8 @@ private fun queryDisplayName(context: Context, uri: Uri): String? =
 /** One Vita-style settings row: icon, label, then a checkbox or a right-pointing arrow, with a
  * thin divider underneath and a soft highlight while pressed. */
 @Composable
-private fun SettingsRow(
+private fun MenuFocus.SettingsRow(
+    index: Int,
     icon: ImageVector? = null,
     label: String,
     showArrow: Boolean = false,
@@ -429,10 +442,15 @@ private fun SettingsRow(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    Column {
+    val activate = {
+        SoundManager.playItemTap()
+        onClick()
+    }
+    Column(measureRow(index)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(item(index, onClick = activate))
                 .background(if (pressed) Color.White.copy(alpha = 0.14f) else Color.Transparent)
                 .semantics {
                     if (showCheckbox) {
@@ -441,8 +459,8 @@ private fun SettingsRow(
                     }
                 }
                 .clickable(interactionSource = interaction, indication = null) {
-                    SoundManager.playItemTap()
-                    onClick()
+                    select(index)
+                    activate()
                 }
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,

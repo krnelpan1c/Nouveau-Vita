@@ -21,6 +21,7 @@ import com.vitalauncher.app.model.Page
 import com.vitalauncher.app.model.SlotLocation
 import com.vitalauncher.app.ui.components.AppLaunchTransition
 import com.vitalauncher.app.ui.components.FolderBubble
+import com.vitalauncher.app.ui.components.GRID_BUBBLE_SIZE
 import com.vitalauncher.app.ui.components.LaunchableAppBubble
 import com.vitalauncher.app.ui.components.PageGrid
 import com.vitalauncher.app.ui.components.PageIndicatorDots
@@ -33,8 +34,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
-
-private val BUBBLE_SIZE = 92.dp
 
 @Composable
 fun HomeScreen(viewModel: LauncherViewModel, appLaunch: AppLaunchTransition, modifier: Modifier = Modifier) {
@@ -142,7 +141,7 @@ private fun HomePageContent(
     PageGrid(
         modifier = Modifier.padding(horizontal = 24.dp),
         focusedSlotIndexProvider = focusedSlotIndexProvider,
-        focusRingDiameter = BUBBLE_SIZE + 2.dp,
+        focusRingDiameter = GRID_BUBBLE_SIZE + 2.dp,
     ) { slotIndex ->
         when (val item = page.slots.getOrNull(slotIndex)) {
             is GridItem.Entry -> {
@@ -154,7 +153,7 @@ private fun HomePageContent(
                 }
                 LaunchableAppBubble(
                     app = app,
-                    size = BUBBLE_SIZE,
+                    size = GRID_BUBBLE_SIZE,
                     transition = appLaunch,
                     onLongClick = onLongClick,
                 )
@@ -171,7 +170,7 @@ private fun HomePageContent(
                 }
                 FolderBubble(
                     folder = folder,
-                    size = BUBBLE_SIZE,
+                    size = GRID_BUBBLE_SIZE,
                     onClick = onClick,
                     onLongClick = onLongClick,
                 )
@@ -181,7 +180,7 @@ private fun HomePageContent(
                 val onLongClick = remember(viewModel) { { viewModel.enterEditMode() } }
                 Box(
                     modifier = Modifier
-                        .size(BUBBLE_SIZE)
+                        .size(GRID_BUBBLE_SIZE)
                         .combinedClickable(
                             interactionSource = interactionSource,
                             indication = null,

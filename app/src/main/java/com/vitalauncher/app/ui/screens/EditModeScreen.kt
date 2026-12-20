@@ -169,7 +169,9 @@ fun EditModeScreen(
                 val focusedSlotIndexProvider = remember(viewModel, pageIndex, locationAt) {
                     {
                         val focused = viewModel.focusedSlot
-                        if (viewModel.showFocusRing && focused != null) {
+                        if (viewModel.showFocusRing && focused != null &&
+                            viewModel.contextMenuFor == null && !viewModel.wallpaperPickerOpen
+                        ) {
                             (0 until SLOTS_PER_PAGE).firstOrNull { s -> locationAt(pageIndex, s) == focused }
                         } else {
                             null
@@ -196,11 +198,7 @@ fun EditModeScreen(
                             val grabbedLoc = viewModel.grabbed
                             val item = grabbedLoc?.let { viewModel.itemAt(it) }
                             if (grabbedLoc != null && item != null) {
-                                val visualLoc = if (viewModel.showFocusRing && viewModel.focusedSlot != null) {
-                                    viewModel.focusedSlot!!
-                                } else {
-                                    grabbedLoc
-                                }
+                                val visualLoc = viewModel.focusedSlot ?: grabbedLoc
                                 val visualIdx = (0 until SLOTS_PER_PAGE).firstOrNull { s ->
                                     locationAt(pageIndex, s) == visualLoc
                                 }
@@ -421,7 +419,7 @@ fun EditModeScreen(
                 Modifier.align(Alignment.Center)
             },
         ) {
-            val location = lastMenuLocation
+            val location = activeMenuLocation ?: lastMenuLocation
             if (location != null) {
                 val (menuPage, menuSlot) = when (location) {
                     is SlotLocation.Home -> location.pageIndex to location.slotIndex
@@ -429,6 +427,7 @@ fun EditModeScreen(
                 }
                 val app = (slotAt(menuPage, menuSlot) as? GridItem.Entry)?.app
                 BubbleContextMenu(
+                    active = activeMenuLocation != null && !viewModel.wallpaperPickerOpen,
                     showAppActions = app != null,
                     informationLabel = if (app?.isShortcut == true) "Remove" else "Information",
                     onCreateFolder = {
@@ -437,7 +436,6 @@ fun EditModeScreen(
                     },
                     onCustomizeIcon = {
                         SoundManager.playItemTap()
-                        viewModel.dismissContextMenu()
                         if (app != null) onCustomizeIcon(app.key)
                     },
                     onInformation = {

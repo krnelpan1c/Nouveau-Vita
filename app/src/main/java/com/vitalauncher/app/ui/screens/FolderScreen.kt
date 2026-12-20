@@ -42,6 +42,7 @@ import com.vitalauncher.app.model.FolderInfo
 import com.vitalauncher.app.model.SlotLocation
 import com.vitalauncher.app.ui.components.AppLaunchTransition
 import com.vitalauncher.app.ui.components.FOLDER_PITCH_SCALE
+import com.vitalauncher.app.ui.components.GRID_BUBBLE_SIZE
 import com.vitalauncher.app.ui.components.LaunchableAppBubble
 import com.vitalauncher.app.ui.components.PageGrid
 import com.vitalauncher.app.ui.components.STATUS_BAR_HEIGHT
@@ -123,14 +124,14 @@ fun FolderScreen(
             PageGrid(
                 modifier = Modifier.padding(horizontal = 24.dp),
                 focusedSlotIndexProvider = focusedSlotIndexProvider,
-                focusRingDiameter = 94.dp,
+                focusRingDiameter = GRID_BUBBLE_SIZE + 2.dp,
                 horizontalPitchScale = FOLDER_PITCH_SCALE,
             ) { slotIndex ->
                 val app = folder.items.getOrNull(slotIndex)
                 if (app != null) {
                     LaunchableAppBubble(
                         app = app,
-                        size = 92.dp,
+                        size = GRID_BUBBLE_SIZE,
                         transition = appLaunch,
                         onLongClick = {
                             viewModel.enterEditModeAndGrab(SlotLocation.InFolder(folder.id, slotIndex))

@@ -48,7 +48,7 @@ const val FOLDER_PITCH_SCALE = 0.85f
 
 private const val LIFTED_BUBBLE_SCALE = 1.18f
 
-private val CURSOR_SPRING = spring<Float>(
+internal val CURSOR_SPRING = spring<Float>(
     dampingRatio = Spring.DampingRatioLowBouncy,
     stiffness = Spring.StiffnessMediumLow,
 )

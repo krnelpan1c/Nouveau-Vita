@@ -2,6 +2,8 @@ package com.vitalauncher.app.ui.components
 
 import android.animation.ValueAnimator
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,6 +53,9 @@ private const val DECEL_MS = 420f
 // The speed ramps average half speed. Motion timings below are before applying MOTION_RATE.
 private const val ARRIVAL_MS = TURNS * TURN_MS + (ACCEL_MS + DECEL_MS) / 2f
 private const val SETTLED_MS = ARRIVAL_MS + 160f
+private const val SETTLED_SCALE = 2.5f
+private const val RECENT_SLIDE_MS = 240
+private const val RECENT_HOLD_MS = 180L
 
 /** Activity-local so a launch never gets replayed after recreation. */
 @Stable
@@ -59,22 +64,28 @@ class AppLaunchTransition(
     internal val onLaunch: (AppInfo) -> Boolean,
 ) {
     internal val bubbles = mutableMapOf<String, LayoutCoordinates>()
-    var active by mutableStateOf<BubbleLaunch?>(null)
+    var active by mutableStateOf<LaunchMotion?>(null)
         private set
 
-    // Read only from the home/folder graphics layers, independent of vertical paging.
-    val gridExit: Float
-        get() {
-            val launch = active ?: return 0f
-            val t = (launch.elapsedMs / 150f).coerceIn(0f, 1f)
-            return t * t * (2f - t)
-        }
+    val gridExit: Float get() = active?.gridExit ?: 0f
 
-    fun start(app: AppInfo) {
+    fun start(app: AppInfo) = start(app, fromRecents = false)
+    fun startRecent(app: AppInfo) = start(app, fromRecents = true)
+
+    private fun start(app: AppInfo, fromRecents: Boolean) {
         if (active != null) return
+        if (!animationEnabled() || !ValueAnimator.areAnimatorsEnabled()) {
+            onLaunch(app)
+            return
+        }
+        // Recents can refer to an app in a closed folder or on another page.
+        if (fromRecents) {
+            active = RecentLaunch(app)
+            return
+        }
         // Resolve the position once on activation, even if the pager just moved.
         val bubble = bubbles[app.key]
-        if (!animationEnabled() || !ValueAnimator.areAnimatorsEnabled() || bubble?.isAttached != true) {
+        if (bubble?.isAttached != true) {
             onLaunch(app)
             return
         }
@@ -83,16 +94,39 @@ class AppLaunchTransition(
     }
 
     fun reset() {
-        if (active?.handedOff == false) SoundManager.stopIconSpin()
+        val launch = active
+        if (launch is BubbleLaunch && !launch.handedOff) SoundManager.stopIconSpin()
         active = null
     }
 }
 
-class BubbleLaunch(val app: AppInfo, val origin: Rect) {
+sealed class LaunchMotion(val app: AppInfo) {
     var handedOff = false
+    abstract val gridExit: Float
+    abstract suspend fun animate()
+}
+
+class RecentLaunch(app: AppInfo) : LaunchMotion(app) {
+    private val slide = Animatable(0f)
+    override val gridExit: Float get() = slide.value
+
+    override suspend fun animate() {
+        SoundManager.playPageSwipe()
+        slide.animateTo(1f, tween(RECENT_SLIDE_MS))
+        delay(RECENT_HOLD_MS)
+    }
+}
+
+class BubbleLaunch(app: AppInfo, val origin: Rect) : LaunchMotion(app) {
     private val startNanos = System.nanoTime()
     var elapsedMs by mutableFloatStateOf(0f)
         private set
+
+    override val gridExit: Float
+        get() {
+            val t = (elapsedMs / 150f).coerceIn(0f, 1f)
+            return t * t * (2f - t)
+        }
 
     val turns: Float
         get() {
@@ -118,10 +152,10 @@ class BubbleLaunch(val app: AppInfo, val origin: Rect) {
         get() {
             val swell = elapsedMs.ramp(ARRIVAL_MS - DECEL_MS, ARRIVAL_MS)
             val settle = elapsedMs.ramp(ARRIVAL_MS, SETTLED_MS)
-            return 1f + 1.5f * elapsedMs.ramp(35f, 600f) + 0.12f * (swell - settle)
+            return 1f + (SETTLED_SCALE - 1f) * elapsedMs.ramp(35f, 600f) + 0.12f * (swell - settle)
         }
 
-    suspend fun animate() {
+    override suspend fun animate() {
         // Hold the settled pose until the normal-speed spin sound finishes.
         var realMs = 0f
         while (realMs < LAUNCH_MS) {
@@ -141,7 +175,7 @@ fun LaunchableAppBubble(
     val key = remember(app) { app.key }
     // All pages stay composed. Only the selected icon needs to change visibility.
     val lifted by remember(transition, key) {
-        derivedStateOf { transition.active?.app?.key == key }
+        derivedStateOf { (transition.active as? BubbleLaunch)?.app?.key == key }
     }
     DisposableEffect(transition, key) {
         onDispose { transition.bubbles.remove(key) }
@@ -177,6 +211,35 @@ fun LaunchBubbleOverlay(transition: AppLaunchTransition) {
         if (transition.active === launch) transition.reset()
     }
 
+    when (launch) {
+        is RecentLaunch -> RecentLaunchPage(launch)
+        is BubbleLaunch -> SpinningLaunchBubble(launch)
+    }
+}
+
+@Composable
+private fun RecentLaunchPage(launch: RecentLaunch) {
+    // The incoming page stays exactly one screen width to the right of the departing grid.
+    Box(
+        modifier = Modifier.fillMaxSize().graphicsLayer {
+            translationX = size.width * (1f - launch.gridExit)
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        AppBubble(
+            app = launch.app,
+            size = GRID_BUBBLE_SIZE,
+            showLabel = false,
+            modifier = Modifier.graphicsLayer {
+                scaleX = SETTLED_SCALE
+                scaleY = SETTLED_SCALE
+            },
+        )
+    }
+}
+
+@Composable
+private fun SpinningLaunchBubble(launch: BubbleLaunch) {
     val origin = launch.origin
     val diameter = with(LocalDensity.current) { origin.width.toDp() }
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

@@ -2,11 +2,16 @@ package com.vitalauncher.app.ui.components
 
 import android.content.ActivityNotFoundException
 import android.net.Uri
+import android.view.KeyEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +29,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,24 +43,27 @@ import com.vitalauncher.app.ui.theme.VitaColors
 @Composable
 fun BubbleContextMenu(
     modifier: Modifier = Modifier,
+    active: Boolean = true,
     showAppActions: Boolean,
     informationLabel: String = "Information",
     onCreateFolder: () -> Unit,
     onCustomizeIcon: () -> Unit,
     onInformation: () -> Unit,
 ) {
+    val focus = rememberMenuFocus(if (showAppActions) 3 else 1, active)
     Column(
         modifier = modifier
             .width(180.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(VitaColors.ContextMenuBg),
+            .background(VitaColors.ContextMenuBg)
+            .then(focus.cursor()),
     ) {
-        MenuRow(text = "Create Folder", onClick = onCreateFolder)
+        focus.MenuRow(0, text = "Create Folder", onClick = onCreateFolder)
         if (showAppActions) {
             MenuDivider()
-            MenuRow(text = "Customize Icon", onClick = onCustomizeIcon)
+            focus.MenuRow(1, text = "Customize Icon", onClick = onCustomizeIcon)
             MenuDivider()
-            MenuRow(text = informationLabel, onClick = onInformation)
+            focus.MenuRow(2, text = informationLabel, onClick = onInformation)
         }
     }
 }
@@ -74,6 +85,7 @@ internal fun rememberIconPicker(viewModel: LauncherViewModel): (String) -> Unit 
         fun pick(launch: () -> Unit) {
             SoundManager.playItemTap()
             menuKey = null
+            viewModel.dismissContextMenu()
             pendingKey = key
             try {
                 launch()
@@ -83,22 +95,46 @@ internal fun rememberIconPicker(viewModel: LauncherViewModel): (String) -> Unit 
             }
         }
 
-        Dialog(onDismissRequest = { menuKey = null }) {
+        Dialog(onDismissRequest = {
+            // Outside taps bypass both the activity and the dialog content.
+            viewModel.onTouchInteraction()
+            menuKey = null
+        }) {
+            // Dialog has its own window, so its input bypasses MainActivity.
+            val canRestore = key in viewModel.customIcons
+            val focus = rememberMenuFocus(if (canRestore) 3 else 2)
             Column(
                 Modifier.width(180.dp)
+                    .pointerInput(viewModel) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            viewModel.onTouchInteraction()
+                        }
+                    }
+                    .onPreviewKeyEvent {
+                        val event = it.nativeKeyEvent
+                        if (event.isNavigationPress()) viewModel.onButtonInteraction()
+                        if (event.keyCode != KeyEvent.KEYCODE_BUTTON_B &&
+                            event.keyCode != KeyEvent.KEYCODE_ESCAPE
+                        ) return@onPreviewKeyEvent false
+                        if (event.action == KeyEvent.ACTION_DOWN) menuKey = null
+                        true
+                    }
                     .clip(RoundedCornerShape(10.dp))
-                    .background(VitaColors.ContextMenuBg),
+                    .background(VitaColors.ContextMenuBg)
+                    .then(focus.cursor()),
             ) {
-                MenuRow("Files") { pick { files.launch(arrayOf("image/*")) } }
+                focus.MenuRow(0, "Files") { pick { files.launch(arrayOf("image/*")) } }
                 MenuDivider()
-                MenuRow("Gallery") {
+                focus.MenuRow(1, "Gallery") {
                     pick { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
                 }
-                if (key in viewModel.customIcons) {
+                if (canRestore) {
                     MenuDivider()
-                    MenuRow("Restore Default") {
+                    focus.MenuRow(2, "Restore Default") {
                         SoundManager.playItemTap()
                         menuKey = null
+                        viewModel.dismissContextMenu()
                         viewModel.setCustomIcon(key, null)
                     }
                 }
@@ -109,15 +145,23 @@ internal fun rememberIconPicker(viewModel: LauncherViewModel): (String) -> Unit 
 }
 
 @Composable
-private fun MenuRow(text: String, onClick: () -> Unit) {
+private fun MenuFocus.MenuRow(index: Int, text: String, onClick: () -> Unit) {
+    // Only show press feedback here. The menu draws its own keyboard focus highlight.
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     Text(
         text = text,
         color = Color.White,
         fontSize = 15.sp,
         fontWeight = FontWeight.Normal,
-        modifier = Modifier
+        modifier = measureRow(index)
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .then(item(index, onClick = onClick))
+            .background(if (pressed) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+            .clickable(interactionSource = interaction, indication = null) {
+                select(index)
+                onClick()
+            }
             .padding(horizontal = 18.dp, vertical = 14.dp),
     )
 }

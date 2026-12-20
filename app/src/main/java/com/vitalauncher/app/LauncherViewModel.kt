@@ -483,7 +483,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         grabSessionId++
         grabbed = location
         focusedSlot = location
-        showFocusRing = true
         contextMenuFor = null
         dragArmed = false
         SoundManager.playEditMode()
@@ -546,7 +545,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             grabbed = null
             return
         }
-        val visualStart = if (showFocusRing && focusedSlot != null) focusedSlot!! else current
+        val visualStart = focusedSlot ?: current
         grabbed = null
         startPendingDrop(
             item = item,
@@ -564,13 +563,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         grabSessionId++
         grabbed = location
         focusedSlot = location
-        showFocusRing = true
     }
 
     /** Moves the cursor to follow a live touch drag, without performing a move/merge yet. */
     fun updateDragHover(location: SlotLocation) {
         focusedSlot = location
-        showFocusRing = true
     }
 
     /** Ends a touch drag: drops/merges the held item at the cursor's current position. */
@@ -602,7 +599,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             contextMenuFor != null -> contextMenuFor = null
             current != null -> {
                 val item = slotAt(current)
-                val visualStart = if (showFocusRing && focusedSlot != null) focusedSlot!! else current
+                val visualStart = focusedSlot ?: current
                 grabbed = null
                 val targetVisible = when (current) {
                     is SlotLocation.Home -> openFolder == null && current.pageIndex == currentPageIndex
@@ -668,13 +665,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     // ---------- Gamepad / D-pad focus navigation ----------
 
-    /** Touching the screen hands control back to the finger; the cyan cursor disappears — unless
-     * it's currently the only thing showing an item that's actively grabbed (e.g. the user long-
-     * pressed an icon, then tapped some other on-screen control like the wallpaper button):
-     * hiding it then would make the held icon look like it vanished, with no visual trace that
-     * it's still picked up. */
+    // Keep the logical focus for dragging and switching back to buttons, even with the ring hidden.
     fun onTouchInteraction() {
-        if (grabbed == null && pendingDrop == null && showFocusRing) showFocusRing = false
+        showFocusRing = false
+    }
+
+    fun onButtonInteraction() {
+        showFocusRing = true
     }
 
     fun clearPendingPageScroll(target: Int? = null) {
@@ -711,7 +708,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
      * so the cursor (and the item riding it) needs to be able to land on every cell freely. */
     fun moveFocus(direction: NavDirection) {
         finalizePendingDrop()
-        showFocusRing = true
         val current = focusedSlot ?: run {
             focusedSlot = defaultFocusSlot()
             return
@@ -869,7 +865,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         grabSessionId++
         grabbed = SlotLocation.Home(targetPage, targetSlot)
         focusedSlot = grabbed
-        showFocusRing = true
         closeFolder()
         return true
     }
@@ -1113,7 +1108,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         clearSlot(source)
         grabbed = null
         focusedSlot = SlotLocation.Home(targetPage, destSlotIndex)
-        showFocusRing = true
         currentPageIndex = targetPage
         pendingPageScrollTo = targetPage
     }
