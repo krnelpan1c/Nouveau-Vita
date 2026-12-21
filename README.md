@@ -11,4 +11,5 @@ A PS Vita style launcher for Android devices/handhelds featuring music and sound
 - sfx & music audio mix adjustment
 - color theme backgrounds
 - support for custom photo and Android live wallpapers
-- recent apps switcher in status bar like LiveArea
+- custom icon images from gallery or files
+- recent apps switcher in status bar like LiveArea, can show live apps in memory with Shizuku permission
