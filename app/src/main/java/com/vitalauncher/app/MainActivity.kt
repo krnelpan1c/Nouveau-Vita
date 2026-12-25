@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
@@ -56,6 +57,7 @@ import com.vitalauncher.app.ui.components.FolderZoomLayer
 import com.vitalauncher.app.ui.components.LiveAreaLayer
 import com.vitalauncher.app.ui.components.LiveAreaState
 import com.vitalauncher.app.ui.components.LocalCustomIcons
+import com.vitalauncher.app.ui.components.CursorAfterOpening
 import com.vitalauncher.app.ui.components.LocalShowMenuFocus
 import com.vitalauncher.app.ui.components.VitaStatusBar
 import com.vitalauncher.app.ui.components.isNavigationPress
@@ -154,6 +156,9 @@ class MainActivity : ComponentActivity() {
         if (hasFocus) {
             hideSystemBars(force = false)
             viewModel.refreshRecentApps(followUp = true)
+        } else {
+            // The stick's return to center would go to the other window.
+            setStickDirection(null)
         }
     }
 
@@ -176,6 +181,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        setStickDirection(null)
         liveArea.finishAnimations()
         viewModel.cancelPendingRecentsRefresh()
         // A launcher is "backgrounded" every time any other app opens, so this is the reliable
@@ -216,7 +222,31 @@ class MainActivity : ComponentActivity() {
     private var navDirectionHeld: NavDirection? = null
     private var navHeldSinceMs = 0L
     private var navLastFiredMs = 0L
+    private var stickDirection: NavDirection? = null
+    private var stickDeviceId = 0
     private var peelKeyHeld = false
+
+    /** A stick or hat held still sends no further events, so its repeats have to be timed here.
+     * [tryNavigate] decides which of these ticks actually move the cursor. */
+    private val stickRepeat = object : Runnable {
+        override fun run() {
+            val direction = stickDirection ?: return
+            if (InputDevice.getDevice(stickDeviceId) == null) {
+                setStickDirection(null)
+                return
+            }
+            tryNavigate(direction)
+            window.decorView.postDelayed(this, STICK_POLL_MS)
+        }
+    }
+
+    private fun setStickDirection(direction: NavDirection?) {
+        if (direction == stickDirection) return
+        stickDirection = direction
+        window.decorView.removeCallbacks(stickRepeat)
+        if (direction == null) navDirectionHeld = null else stickRepeat.run()
+    }
+
     private val menuOpen: Boolean
         get() = viewModel.wallpaperPickerOpen || viewModel.contextMenuFor != null
 
@@ -227,6 +257,21 @@ class MainActivity : ComponentActivity() {
             peelKeyHeld = false
             liveArea.releaseHeldPeel()
             return true
+        }
+        if (viewModel.isRenamingFolder && !liveArea.isOnCard) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_BUTTON_A -> {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                        super.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+                        super.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y,
+                KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1 -> return true
+                KeyEvent.KEYCODE_BUTTON_B -> {} // Closes the folder below, which saves the name.
+                else -> return super.dispatchKeyEvent(event)
+            }
         }
         directionForKeyCode(event.keyCode)?.let { direction ->
             when (event.action) {
@@ -288,7 +333,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
-        if (event.source and android.view.InputDevice.SOURCE_JOYSTICK == android.view.InputDevice.SOURCE_JOYSTICK) {
+        if (event.source and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK) {
             val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
             val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
             val stickX = event.getAxisValue(MotionEvent.AXIS_X)
@@ -298,10 +343,9 @@ class MainActivity : ComponentActivity() {
             val direction = directionForStick(x, y)
             if (direction != null) {
                 viewModel.onButtonInteraction()
-                tryNavigate(direction)
-            } else {
-                navDirectionHeld = null
+                stickDeviceId = event.deviceId
             }
+            setStickDirection(direction)
             return true
         }
         return super.onGenericMotionEvent(event)
@@ -342,6 +386,7 @@ class MainActivity : ComponentActivity() {
             liveArea.navigate(direction)
             return
         }
+        if (viewModel.isRenamingFolder) return
         if (!menuOpen) {
             val moved = viewModel.moveFocus(direction)
             if (!moved && direction == NavDirection.RIGHT && !viewModel.isEditMode) liveArea.showFirstCard()
@@ -379,6 +424,7 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val NAV_INITIAL_DELAY_MS = 380L
         const val NAV_REPEAT_MS = 220L
+        const val STICK_POLL_MS = 20L
     }
 }
 
@@ -423,6 +469,10 @@ private fun VitaLauncherRoot(
     earlySystemWallpaper: Boolean,
     onWallpaperModeChanged: (Boolean) -> Unit,
 ) {
+    // There's nothing behind the home screen, and by default Back would close the launcher. Comes
+    // first because the most recently added handler wins.
+    BackHandler {}
+
     // Until the saved layout finishes loading, trust the cached mode so the window doesn't flash
     // the default gradient (or black) before the real background appears.
     val useSystemWallpaper = if (viewModel.isLoading) earlySystemWallpaper
@@ -504,6 +554,10 @@ private fun VitaLauncherRoot(
             alpha = homeAlpha
             translationX = -size.width * liveArea.homeShift
         })
+        // Fading the home grid out doesn't stop it from being touched through gaps in what's on top.
+        if (homeInEditMode || viewModel.openFolder != null) {
+            Box(Modifier.fillMaxSize().pointerInput(Unit) {})
+        }
 
         AnimatedVisibility(
             visible = homeInEditMode,
@@ -567,7 +621,7 @@ private fun VitaLauncherRoot(
             enter = fadeIn(tween(200)),
             exit = fadeOut(tween(180)),
         ) {
-            WallpaperPickerScreen(viewModel = viewModel)
+            CursorAfterOpening { WallpaperPickerScreen(viewModel = viewModel) }
         }
 
         // Layer 4: LiveArea cards.

@@ -145,7 +145,7 @@ object ShizukuRecentsClient {
                     .daemon(false)
                     .processNameSuffix("recents")
                     .debuggable(false)
-                    .version(3)
+                    .version(4)
                 boundArgs = args
                 Shizuku.bindUserService(args, connection)
             } catch (_: Throwable) {
@@ -154,7 +154,14 @@ object ShizukuRecentsClient {
             }
         }
 
-        return withTimeoutOrNull(1500L) { deferred.await() }
+        val connected = withTimeoutOrNull(1500L) { deferred.await() }
+        if (connected == null) {
+            // Let the next call bind again rather than wait on an attempt that may never finish.
+            synchronized(lock) {
+                if (pendingConnect === deferred) pendingConnect = null
+            }
+        }
+        return connected
     }
 
     fun release() {

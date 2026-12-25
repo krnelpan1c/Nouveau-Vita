@@ -1,11 +1,7 @@
 package com.vitalauncher.app.ui.components
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.animateValueAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -36,7 +32,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -81,12 +76,6 @@ private const val TURN_DEGREES = 40f
 private const val CAMERA_SCREEN_WIDTHS = 0.8f
 
 private const val SHORTCUTS_MS = 590f
-
-private val CURSOR_RECT_SPRING = spring(
-    dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = 420f,
-    visibilityThreshold = Rect(0.5f, 0.5f, 0.5f, 0.5f),
-)
 
 /** Left/right swipes between the home screen and the cards, from anywhere on the screen. */
 internal fun Modifier.liveAreaSwipe(state: LiveAreaState, enabled: () -> Boolean): Modifier =
@@ -436,33 +425,25 @@ private fun ShortcutBubble(
     )
 }
 
-/** The glowing selection: glides between items, and closes in on Start when a card arrives. */
 @Composable
 private fun CardCursor(state: LiveAreaState, cardKey: String, target: Rect, h: Float) {
     val isStart = state.focusedItem == 0
     // Sit inside Start's metal frame, but around the outside of a bubble.
-    val bounds = if (isStart) target.deflate(target.height * FRAME * 0.8f) else target.inflate(h * 0.006f)
-    val rect by animateValueAsState(bounds, Rect.VectorConverter, CURSOR_RECT_SPRING, label = "cardCursor")
-    val corner by animateValueAsState(
-        if (isStart) h * 0.02f else bounds.height / 2f,
-        Float.VectorConverter, spring(stiffness = 420f), label = "cardCursorCorner",
-    )
-    val appear = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        snapshotFlow {
-            val opening = state.opening
-            opening?.app?.key != cardKey || opening.elapsedMs >= SHORTCUTS_MS
-        }.first { it }
-        appear.animateTo(1f, tween(220))
+    val bounds = if (isStart) {
+        target.deflate(target.height * FRAME * 0.8f)
+    } else {
+        target.inflate(with(LocalDensity.current) { CURSOR_LINE.toPx() })
     }
-    val pulse = rememberSelectionPulse()
     Box(
         // Its own layer, so pulsing doesn't redraw the rest of the card every frame.
-        Modifier.fillMaxSize().graphicsLayer {}.drawBehind {
-            val shown = appear.value
-            if (shown <= 0f) return@drawBehind
-            drawSelectionGlow(rect.inflate(h * 0.05f * (1f - shown)), corner, h * 0.006f, pulse.value, shown)
-        },
+        Modifier.fillMaxSize().graphicsLayer {}.selectionCursor(
+            target = bounds,
+            corner = if (isStart) h * 0.02f else bounds.height / 2f,
+            ready = {
+                val opening = state.opening
+                opening?.app?.key != cardKey || opening.elapsedMs >= SHORTCUTS_MS
+            },
+        ),
     )
 }
 

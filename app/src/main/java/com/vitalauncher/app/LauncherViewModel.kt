@@ -78,6 +78,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     var folderOriginSlotIndex by mutableStateOf(4)
         private set
 
+    /** True while a folder's name is being typed, when keys belong to the text field. */
+    var isRenamingFolder = false
+
     // --- Edit mode state ---
     var isEditMode by mutableStateOf(false)
         private set
@@ -645,11 +648,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     /** Moves the cursor to follow a live touch drag, without performing a move/merge yet. */
     fun updateDragHover(location: SlotLocation) {
+        // A drag that began on an empty slot carries nothing.
+        if (grabbed == null) return
         focusedSlot = location
     }
 
     /** Ends a touch drag: drops/merges the held item at the cursor's current position. */
     fun endDrag() {
+        if (grabbed == null) return
         val location = focusedSlot ?: run { grabbed = null; return }
         onSlotTapped(location)
     }
@@ -658,6 +664,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
      * to the home overview still grabbed (see [pullFromFolderKeepGrabbed]) rather than finalizing
      * a drop, so it doesn't just vanish if this is the only signal the gesture ever sends. */
     fun endDragWithEscape() {
+        if (grabbed == null) return
         finalizePendingDrop()
         if (!pullFromFolderKeepGrabbed()) {
             grabbed = null
@@ -712,6 +719,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun onCreateFolderRequested(location: SlotLocation) {
         finalizePendingDrop()
         contextMenuFor = null
+        // Folders can't nest: a folder's own slots only hold apps.
+        if (location !is SlotLocation.Home) return
         val app = (slotAt(location) as? GridItem.Entry)?.app ?: return
         val folder = FolderInfo().apply { items[0] = app }
         setSlot(location, GridItem.FolderEntry(folder))
@@ -726,7 +735,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (app.isShortcut) {
             // Shortcuts have no app-info screen; this row is "Remove" for them instead.
             AppRepository.unpinShortcut(getApplication(), app)
-            setSlot(location, null)
+            clearSlot(location)
             grabbed = null
             return
         }
@@ -946,8 +955,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         pages[targetPage].slots[targetSlot] = GridItem.Entry(app)
         grabSessionId++
         grabbed = SlotLocation.Home(targetPage, targetSlot)
-        focusedSlot = grabbed
+        // Clears the focus, so the cursor has to be put on the held item afterwards.
         closeFolder()
+        focusedSlot = grabbed
+        if (targetPage != currentPageIndex) {
+            currentPageIndex = targetPage
+            pendingPageScrollTo = targetPage
+        }
         return true
     }
 
@@ -1158,7 +1172,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
         pages.removeAt(pageIndex)
         if (currentPageIndex >= pages.size) currentPageIndex = pages.size - 1
-        focusedSlot = null
+        // Later pages have moved up by one, including the one a held item came from. Keep that item
+        // in hand on the page now showing.
+        val held = (grabbed as? SlotLocation.Home)?.let {
+            if (it.pageIndex > pageIndex) it.copy(pageIndex = it.pageIndex - 1) else it
+        }
+        grabbed = held
+        focusedSlot = held?.copy(pageIndex = currentPageIndex)
     }
 
     /** Touch-drag doesn't hover across pages (each page is its own grid instance), so dragging a

@@ -16,6 +16,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +66,11 @@ fun FolderScreen(
     var hasFocusedOnce by remember(folder.id) { mutableStateOf(false) }
     val focusRequester = remember(folder.id) { FocusRequester() }
 
+    DisposableEffect(viewModel, isRenaming) {
+        viewModel.isRenamingFolder = isRenaming
+        onDispose { viewModel.isRenamingFolder = false }
+    }
+
     fun commitRename() {
         viewModel.renameFolder(folder, nameField.text)
         isRenaming = false
@@ -111,10 +117,12 @@ fun FolderScreen(
                         },
                 )
             }
-            val focusedSlotIndexProvider = remember(viewModel, folder.id) {
+            val focusedSlotIndexProvider = remember(viewModel, liveArea, folder.id) {
                 {
                     val focused = viewModel.focusedSlot
-                    if (viewModel.showFocusRing && focused is SlotLocation.InFolder && focused.folderId == folder.id) {
+                    if (viewModel.showFocusRing && !liveArea.isOnCard &&
+                        focused is SlotLocation.InFolder && focused.folderId == folder.id
+                    ) {
                         focused.slotIndex
                     } else {
                         null
@@ -124,7 +132,7 @@ fun FolderScreen(
             PageGrid(
                 modifier = Modifier.padding(horizontal = 24.dp),
                 focusedSlotIndexProvider = focusedSlotIndexProvider,
-                focusRingDiameter = GRID_BUBBLE_SIZE + 2.dp,
+                bubbleSize = GRID_BUBBLE_SIZE,
                 horizontalPitchScale = FOLDER_PITCH_SCALE,
             ) { slotIndex ->
                 val app = folder.items.getOrNull(slotIndex)

@@ -27,12 +27,16 @@ class ShizukuRecentsUserService : IRecentsService.Stub {
         exitProcess(0)
     }
 
-    override fun getRecentPackages(maxCount: Int): List<String> {
+    /** Null means the query failed, as opposed to there being no recent tasks. */
+    override fun getRecentPackages(maxCount: Int): List<String>? {
         val limit = maxCount.coerceIn(1, 32)
         return try {
-            parseRecentPackages(run("dumpsys", "activity", "recents").output, limit)
+            val result = run("dumpsys", "activity", "recents")
+            // The dump's title line is there even when no tasks are.
+            val valid = result.exitCode == 0 && result.output.contains("recent tasks", ignoreCase = true)
+            if (valid) parseRecentPackages(result.output, limit) else null
         } catch (_: Throwable) {
-            emptyList()
+            null
         }
     }
 

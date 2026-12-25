@@ -1,8 +1,11 @@
 package com.vitalauncher.app.ui.components
 
 import android.view.KeyEvent
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -10,8 +13,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -22,11 +25,24 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 
 // Menus keep real keyboard focus for the next key press, including in touch mode.
 internal val LocalShowMenuFocus = compositionLocalOf { false }
+
+private val LocalMenuOpened = staticCompositionLocalOf<() -> Boolean> { { true } }
+
+/** Holds back the cursor of the menu in [content] until the menu has finished opening, which would
+ * otherwise hide the cursor's own entrance. */
+@OptIn(ExperimentalAnimationApi::class)
+@Composable
+internal fun AnimatedVisibilityScope.CursorAfterOpening(content: @Composable () -> Unit) {
+    val opening = transition
+    val opened = remember(opening) { { opening.currentState == EnterExitState.Visible } }
+    CompositionLocalProvider(LocalMenuOpened provides opened, content = content)
+}
 
 internal fun KeyEvent.isNavigationPress(): Boolean = action == KeyEvent.ACTION_DOWN && when (keyCode) {
     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
@@ -40,7 +56,7 @@ internal fun KeyEvent.isNavigationPress(): Boolean = action == KeyEvent.ACTION_D
 
 /** Keep directional navigation inside the current menu, including during page transitions. */
 internal class MenuFocus(count: Int, initialIndex: Int = 0) {
-    private data class RowBounds(val top: Float, val height: Float)
+    private data class RowBounds(val top: Float, val width: Float, val height: Float)
 
     private val rows = List(count) { FocusRequester() }
     private val bounds = List(count) { mutableStateOf<RowBounds?>(null) }
@@ -50,24 +66,19 @@ internal class MenuFocus(count: Int, initialIndex: Int = 0) {
 
     /** Measure direct children in the column's coordinates so scrolling moves the cursor with them. */
     fun measureRow(index: Int) = Modifier.onPlaced {
-        bounds[index].value = RowBounds(it.positionInParent().y, it.size.height.toFloat())
+        bounds[index].value = RowBounds(it.positionInParent().y, it.size.width.toFloat(), it.size.height.toFloat())
     }
 
-    /** One moving highlight per menu. Read the spring values only when drawing. */
+    /** One selection cursor per menu, moving between its rows. */
     @Composable
     fun cursor(): Modifier {
         if (!LocalShowMenuFocus.current || !LocalWindowInfo.current.isWindowFocused) return Modifier
         val target = bounds[selected].value ?: return Modifier
-        val top = animateFloatAsState(target.top, CURSOR_SPRING, label = "menuCursorY")
-        val height = animateFloatAsState(target.height, CURSOR_SPRING, label = "menuCursorHeight")
-        val pulse = rememberSelectionPulse()
-        return Modifier.drawBehind {
-            val line = 2.dp.toPx()
-            // Keep the halo inside the row too, since menus clip whatever scrolls past their edges.
-            val inset = line * 1.5f
-            val row = Rect(Offset(0f, top.value), Size(size.width, height.value)).deflate(inset)
-            drawSelectionGlow(row, 8.dp.toPx() - inset, line, pulse.value)
-        }
+        val density = LocalDensity.current
+        // Keep the halo inside the row, since menus clip whatever scrolls past their edges.
+        val inset = with(density) { CURSOR_LINE.toPx() * 1.5f }
+        val row = Rect(Offset(0f, target.top), Size(target.width, target.height)).deflate(inset)
+        return Modifier.selectionCursor(row, with(density) { 8.dp.toPx() } - inset, LocalMenuOpened.current)
     }
 
     /** Place before the row's clickable or focusable modifier. */

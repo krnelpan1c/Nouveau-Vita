@@ -3,7 +3,6 @@ package com.vitalauncher.app.ui.components
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -18,12 +17,13 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.toRect
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -44,11 +44,6 @@ import kotlin.math.roundToInt
 const val FOLDER_PITCH_SCALE = 0.85f
 
 private const val LIFTED_BUBBLE_SCALE = 1.18f
-
-internal val CURSOR_SPRING = spring<Float>(
-    dampingRatio = Spring.DampingRatioLowBouncy,
-    stiffness = Spring.StiffnessMediumLow,
-)
 
 private val LIFT_SCALE_SPRING = spring<Float>(
     dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -101,9 +96,9 @@ private class SlotBounds(
 fun PageGrid(
     modifier: Modifier = Modifier,
     focusedSlotIndexProvider: () -> Int? = { null },
-    focusRingDiameter: Dp = 92.dp,
+    /** Diameter of the bubble at the top of each slot. */
+    bubbleSize: Dp,
     liftedBubbleStateProvider: () -> LiftedBubbleState? = { null },
-    liftedBubbleSize: Dp = 64.dp,
     onDropAnimationFinished: ((dropId: Long) -> Unit)? = null,
     dragEnabled: Boolean = false,
     /** Scales the horizontal pitch between icon centers — folders use a tighter value than the
@@ -125,6 +120,11 @@ fun PageGrid(
     val slotBounds = remember(totalSlots) { Array(totalSlots) { SlotBounds() } }
     var gridHeightPx by remember { mutableFloatStateOf(0f) }
     var geometryVersion by remember { mutableIntStateOf(0) }
+
+    // The gesture detector below outlives recomposition, and a page's index can change under it.
+    val currentOnDragStart by rememberUpdatedState(onSlotDragStart)
+    val currentOnDragHover by rememberUpdatedState(onSlotDragHover)
+    val currentOnDragEnd by rememberUpdatedState(onSlotDragEnd)
 
     fun nearestSlot(localPosition: Offset): Int? {
         var bestIdx: Int? = null
@@ -157,7 +157,7 @@ fun PageGrid(
                                         val b = slotBounds[thisSlot]
                                         dragLocalPos = Offset(b.left, b.top) + offset
                                         verticalEscape = 0
-                                        onSlotDragStart?.invoke(thisSlot)
+                                        currentOnDragStart?.invoke(thisSlot)
                                     },
                                     onDrag = { change, dragAmount ->
                                         change.consume()
@@ -169,10 +169,10 @@ fun PageGrid(
                                             dragLocalPos.y > gridHeightPx -> 1
                                             else -> 0
                                         }
-                                        onSlotDragHover?.invoke(nearest)
+                                        currentOnDragHover?.invoke(nearest)
                                     },
-                                    onDragEnd = { onSlotDragEnd?.invoke(verticalEscape) },
-                                    onDragCancel = { onSlotDragEnd?.invoke(0) },
+                                    onDragEnd = { currentOnDragEnd?.invoke(verticalEscape) },
+                                    onDragCancel = { currentOnDragEnd?.invoke(0) },
                                 )
                             }
                         } else {
@@ -260,14 +260,14 @@ fun PageGrid(
             focusedSlotIndexProvider = focusedSlotIndexProvider,
             slotBounds = slotBounds,
             geometryVersionProvider = { geometryVersion },
-            focusRingDiameter = focusRingDiameter,
+            bubbleSize = bubbleSize,
         )
 
         PageLiftedBubbleOverlay(
             liftedBubbleStateProvider = liftedBubbleStateProvider,
             slotBounds = slotBounds,
             geometryVersionProvider = { geometryVersion },
-            bubbleSize = liftedBubbleSize,
+            bubbleSize = bubbleSize,
             onDropAnimationFinished = onDropAnimationFinished,
         )
     }
@@ -278,7 +278,7 @@ private fun PageFocusOverlay(
     focusedSlotIndexProvider: () -> Int?,
     slotBounds: Array<SlotBounds>,
     geometryVersionProvider: () -> Int,
-    focusRingDiameter: Dp,
+    bubbleSize: Dp,
 ) {
     val focusedSlotIndex by remember(focusedSlotIndexProvider) {
         derivedStateOf { focusedSlotIndexProvider() }
@@ -286,45 +286,17 @@ private fun PageFocusOverlay(
     val idx = focusedSlotIndex ?: return
     if (idx !in slotBounds.indices) return
 
-    // Read geometryVersion only while this page actually hosts the focus ring.
+    // Read geometryVersion only while this page actually hosts the cursor.
     val version = geometryVersionProvider()
     val b = slotBounds[idx]
     if (!b.valid || version < 0) return
 
-    val density = LocalDensity.current
-    val diameterPx = with(density) { focusRingDiameter.toPx() }
-    val ringLeft = b.left + b.width / 2f - diameterPx / 2f
-    val ringTop = b.top
-    FocusCursor(
-        left = ringLeft,
-        top = ringTop,
-        diameter = focusRingDiameter,
-    )
-}
-
-@Composable
-private fun FocusCursor(
-    left: Float,
-    top: Float,
-    diameter: Dp,
-) {
-    val animatedLeft = animateFloatAsState(left, CURSOR_SPRING, label = "cursorX")
-    val animatedTop = animateFloatAsState(top, CURSOR_SPRING, label = "cursorY")
-    val pulse = rememberSelectionPulse()
-
-    Box(
-        modifier = Modifier
-            .graphicsLayer {
-                translationX = animatedLeft.value
-                translationY = animatedTop.value
-            }
-            .size(diameter)
-            .drawBehind {
-                val line = 3.dp.toPx()
-                val ring = size.toRect().deflate(line / 2f)
-                drawSelectionGlow(ring, ring.height / 2f, line, pulse.value)
-            },
-    )
+    val target = with(LocalDensity.current) {
+        val diameter = bubbleSize.toPx()
+        Rect(Offset(b.left + (b.width - diameter) / 2f, b.top), Size(diameter, diameter)).inflate(CURSOR_LINE.toPx())
+    }
+    // Its own layer, so pulsing doesn't redraw the bubbles every frame.
+    Box(Modifier.fillMaxSize().graphicsLayer {}.selectionCursor(target))
 }
 
 @Composable

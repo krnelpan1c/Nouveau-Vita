@@ -9,6 +9,9 @@ private const val KEY_LAYOUT = "layout_v1"
 private const val KEY_LAUNCH_ANIMATION = "launch_animation"
 private const val SCHEMA_VERSION = 1
 
+/** See [AppInfo.key]. */
+private const val SHORTCUT_KEY_PREFIX = "shortcut:"
+
 /**
  * Everything about the home screen that isn't derivable from the installed-app list — which app
  * or folder sits in which slot, folder names/contents, and the chosen background — serialized to
@@ -34,10 +37,21 @@ object LauncherStateStore {
     fun load(context: Context, apps: List<AppInfo>): Restored? {
         val raw = prefs(context).getString(KEY_LAYOUT, null) ?: return null
         return try {
-            parse(raw, apps.associateBy { it.key })
+            val appsByKey = apps.associateBy { it.key }
+            val shortcutsReadable = AppRepository.hasShortcutHostPermission(context)
+            parse(raw) { key -> appsByKey[key] ?: if (shortcutsReadable) null else shortcutStandIn(key, apps) }
         } catch (e: Exception) {
             null
         }
+    }
+
+    /** Holds a pinned shortcut's place while Android won't let us read it, because we aren't the
+     * default launcher. Syncing swaps in the real one once we are. Null if its app is gone. */
+    private fun shortcutStandIn(key: String, apps: List<AppInfo>): AppInfo? {
+        if (!key.startsWith(SHORTCUT_KEY_PREFIX)) return null
+        val packageName = key.removePrefix(SHORTCUT_KEY_PREFIX).substringBefore('/')
+        val publisher = apps.find { !it.isShortcut && it.packageName == packageName } ?: return null
+        return publisher.copy(activityClassName = "", shortcutId = key.substringAfter('/'))
     }
 
     fun save(context: Context, json: String) {
@@ -78,7 +92,7 @@ object LauncherStateStore {
             .put("slots", JSONArray(slot.folder.items.map { app -> app?.key ?: JSONObject.NULL }))
     }
 
-    private fun parse(raw: String, appsByKey: Map<String, AppInfo>): Restored? {
+    private fun parse(raw: String, findApp: (String) -> AppInfo?): Restored? {
         val root = JSONObject(raw)
         val backgroundMode = try {
             BackgroundMode.valueOf(root.optString("backgroundMode", BackgroundMode.GRADIENT.name))
@@ -93,7 +107,7 @@ object LauncherStateStore {
             val slotsArray = pagesArray.getJSONObject(i).optJSONArray("slots") ?: JSONArray()
             val slots = mutableListOf<GridItem?>()
             for (s in 0 until slotsArray.length()) {
-                slots.add(jsonToSlot(slotsArray.opt(s), appsByKey))
+                slots.add(jsonToSlot(slotsArray.opt(s), findApp))
             }
             while (slots.size < SLOTS_PER_PAGE) slots.add(null)
             pages.add(slots.take(SLOTS_PER_PAGE))
@@ -102,10 +116,10 @@ object LauncherStateStore {
         return Restored(pages, backgroundMode, colorThemeIndex)
     }
 
-    private fun jsonToSlot(value: Any?, appsByKey: Map<String, AppInfo>): GridItem? {
+    private fun jsonToSlot(value: Any?, findApp: (String) -> AppInfo?): GridItem? {
         val obj = value as? JSONObject ?: return null
         return when (obj.optString("type")) {
-            "app" -> appsByKey[obj.optString("key")]?.let { GridItem.Entry(it) }
+            "app" -> findApp(obj.optString("key"))?.let { GridItem.Entry(it) }
             "folder" -> {
                 val folder = FolderInfo(id = obj.optString("id"), name = obj.optString("name", "Folder"))
                 val slotsArray = obj.optJSONArray("slots")
@@ -113,13 +127,13 @@ object LauncherStateStore {
                     // Current sparse format: position i in the JSON array is exactly slot i.
                     for (i in 0 until minOf(slotsArray.length(), MAX_FOLDER_ITEMS)) {
                         val key = slotsArray.opt(i) as? String ?: continue
-                        folder.items[i] = appsByKey[key]
+                        folder.items[i] = findApp(key)
                     }
                 } else {
                     // Back-compat with the older compact "items" list (no gaps): place
                     // sequentially starting at slot 0, same as it always used to render.
                     val itemsArray = obj.optJSONArray("items") ?: JSONArray()
-                    val items = (0 until itemsArray.length()).mapNotNull { idx -> appsByKey[itemsArray.optString(idx)] }
+                    val items = (0 until itemsArray.length()).mapNotNull { idx -> findApp(itemsArray.optString(idx)) }
                     items.forEachIndexed { i, app -> if (i < MAX_FOLDER_ITEMS) folder.items[i] = app }
                 }
                 // An app that got uninstalled might leave a folder empty; drop it rather than

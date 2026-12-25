@@ -190,11 +190,18 @@ object SoundManager {
     }
 
     private fun swapPlayer(context: Context) {
-        val old = menuMusic
-        old?.release()
-        menuMusic = buildMusicPlayer(context)
-        // Can be called from a worker thread.
-        mainHandler.post(updateMusic)
+        // Can be called from a worker thread, but only the main thread may touch the current player.
+        val player = buildMusicPlayer(context)
+        mainHandler.post {
+            if (owner == null) {
+                player?.release()
+                return@post
+            }
+            menuMusic?.release()
+            menuMusic = player
+            player?.setVolume(musicVolume, musicVolume)
+            updateMusic.run()
+        }
     }
 
     /** Switches to the previously added custom track, if one exists. */
@@ -211,21 +218,24 @@ object SoundManager {
     }
 
     /** Copies the chosen audio [uri] into app storage and makes it the menu music.
-     * Returns false if the file couldn't be read or played. */
+     * Returns false, keeping any earlier custom track, if the file couldn't be read or played. */
     fun setCustomMusic(context: Context, uri: Uri, displayName: String): Boolean {
         val appContext = context.applicationContext
-        val target = customMusicFile(appContext)
+        val incoming = File(appContext.filesDir, "custom_music.tmp")
         return try {
             appContext.contentResolver.openInputStream(uri)?.use { input ->
-                target.outputStream().use { input.copyTo(it) }
+                incoming.outputStream().use { input.copyTo(it) }
             } ?: return false
             // Validate that it is actually playable before committing.
-            MediaPlayer().apply {
-                setAudioAttributes(launcherAudioAttributes)
-                setDataSource(target.absolutePath)
-                prepare()
-                release()
+            val probe = MediaPlayer()
+            try {
+                probe.setAudioAttributes(launcherAudioAttributes)
+                probe.setDataSource(incoming.absolutePath)
+                probe.prepare()
+            } finally {
+                probe.release()
             }
+            if (!incoming.renameTo(customMusicFile(appContext))) return false
             prefs(appContext).edit()
                 .putBoolean("use_custom_music", true)
                 .putString("custom_music_name", displayName)
@@ -233,8 +243,9 @@ object SoundManager {
             swapPlayer(appContext)
             true
         } catch (e: Exception) {
-            target.delete()
             false
+        } finally {
+            incoming.delete()
         }
     }
 

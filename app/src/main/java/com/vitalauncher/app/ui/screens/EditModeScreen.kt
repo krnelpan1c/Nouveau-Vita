@@ -56,6 +56,7 @@ import com.vitalauncher.app.model.SLOTS_PER_PAGE
 import com.vitalauncher.app.model.SlotLocation
 import com.vitalauncher.app.ui.components.AppBubble
 import com.vitalauncher.app.ui.components.BubbleContextMenu
+import com.vitalauncher.app.ui.components.CursorAfterOpening
 import com.vitalauncher.app.ui.components.FOLDER_PITCH_SCALE
 import com.vitalauncher.app.ui.components.FolderBubble
 import com.vitalauncher.app.ui.components.LiftedBubbleState
@@ -207,9 +208,8 @@ fun EditModeScreen(
                 PageGrid(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
                     focusedSlotIndexProvider = focusedSlotIndexProvider,
-                    focusRingDiameter = EDIT_BUBBLE_SIZE + 2.dp,
+                    bubbleSize = EDIT_BUBBLE_SIZE,
                     liftedBubbleStateProvider = liftedBubbleStateProvider,
-                    liftedBubbleSize = EDIT_BUBBLE_SIZE,
                     onDropAnimationFinished = { dropId -> viewModel.finalizePendingDrop(dropId) },
                     dragEnabled = viewModel.dragArmed,
                     horizontalPitchScale = if (isHomeContext) 1f else FOLDER_PITCH_SCALE,
@@ -413,23 +413,28 @@ fun EditModeScreen(
                     is SlotLocation.InFolder -> 0 to location.slotIndex
                 }
                 val app = (slotAt(menuPage, menuSlot) as? GridItem.Entry)?.app
-                BubbleContextMenu(
-                    active = activeMenuLocation != null && !viewModel.wallpaperPickerOpen,
-                    showAppActions = app != null,
-                    informationLabel = if (app?.isShortcut == true) "Remove" else "Information",
-                    onCreateFolder = {
-                        SoundManager.playItemTap()
-                        viewModel.onCreateFolderRequested(location)
-                    },
-                    onCustomizeIcon = {
-                        SoundManager.playItemTap()
-                        if (app != null) onCustomizeIcon(app.key)
-                    },
-                    onInformation = {
-                        SoundManager.playItemTap()
-                        viewModel.onInformationRequested(location)
-                    },
-                )
+                CursorAfterOpening {
+                    BubbleContextMenu(
+                        active = activeMenuLocation != null && !viewModel.wallpaperPickerOpen,
+                        showCreateFolder = location is SlotLocation.Home,
+                        // Only apps can be inside a folder. Keep the rows while the menu fades out
+                        // after removing one, since a menu can't be empty.
+                        showAppActions = app != null || location is SlotLocation.InFolder,
+                        informationLabel = if (app?.isShortcut == true) "Remove" else "Information",
+                        onCreateFolder = {
+                            SoundManager.playItemTap()
+                            viewModel.onCreateFolderRequested(location)
+                        },
+                        onCustomizeIcon = {
+                            SoundManager.playItemTap()
+                            if (app != null) onCustomizeIcon(app.key)
+                        },
+                        onInformation = {
+                            SoundManager.playItemTap()
+                            viewModel.onInformationRequested(location)
+                        },
+                    )
+                }
             }
         }
     }

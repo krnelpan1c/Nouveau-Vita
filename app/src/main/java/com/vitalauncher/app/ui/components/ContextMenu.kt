@@ -44,26 +44,29 @@ import com.vitalauncher.app.ui.theme.VitaColors
 fun BubbleContextMenu(
     modifier: Modifier = Modifier,
     active: Boolean = true,
+    showCreateFolder: Boolean,
     showAppActions: Boolean,
     informationLabel: String = "Information",
     onCreateFolder: () -> Unit,
     onCustomizeIcon: () -> Unit,
     onInformation: () -> Unit,
 ) {
-    val focus = rememberMenuFocus(if (showAppActions) 3 else 1, active)
+    val firstAppAction = if (showCreateFolder) 1 else 0
+    val focus = rememberMenuFocus(firstAppAction + if (showAppActions) 2 else 0, active)
     Column(
         modifier = modifier
             .width(180.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(VitaColors.ContextMenuBg)
-            .then(focus.cursor()),
+            .background(VitaColors.ContextMenuBg, RoundedCornerShape(10.dp))
+            // Outside the clip, so the cursor can be seen closing in.
+            .then(focus.cursor())
+            .clip(RoundedCornerShape(10.dp)),
     ) {
-        focus.MenuRow(0, text = "Create Folder", onClick = onCreateFolder)
+        if (showCreateFolder) focus.MenuRow(0, text = "Create Folder", onClick = onCreateFolder)
         if (showAppActions) {
+            if (showCreateFolder) MenuDivider()
+            focus.MenuRow(firstAppAction, text = "Customize Icon", onClick = onCustomizeIcon)
             MenuDivider()
-            focus.MenuRow(1, text = "Customize Icon", onClick = onCustomizeIcon)
-            MenuDivider()
-            focus.MenuRow(2, text = informationLabel, onClick = onInformation)
+            focus.MenuRow(firstAppAction + 1, text = informationLabel, onClick = onInformation)
         }
     }
 }
@@ -120,9 +123,10 @@ internal fun rememberIconPicker(viewModel: LauncherViewModel): (String) -> Unit 
                         if (event.action == KeyEvent.ACTION_DOWN) menuKey = null
                         true
                     }
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(VitaColors.ContextMenuBg)
-                    .then(focus.cursor()),
+                    .background(VitaColors.ContextMenuBg, RoundedCornerShape(10.dp))
+                    // Outside the clip, so the cursor can be seen closing in.
+                    .then(focus.cursor())
+                    .clip(RoundedCornerShape(10.dp)),
             ) {
                 focus.MenuRow(0, "Files") { pick { files.launch(arrayOf("image/*")) } }
                 MenuDivider()

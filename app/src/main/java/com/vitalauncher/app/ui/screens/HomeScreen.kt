@@ -36,7 +36,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun HomeScreen(viewModel: LauncherViewModel, liveArea: LiveAreaState, modifier: Modifier = Modifier) {
     val pageCount = viewModel.pages.size
-    val pagerState = rememberVitaPagerState(initialPage = 0, pageCount = pageCount)
+    // The ViewModel remembers the page when the activity is recreated.
+    val pagerState = rememberVitaPagerState(initialPage = viewModel.currentPageIndex, pageCount = pageCount)
 
     // Observe all scroll/page/focus side-effects via snapshotFlow inside a single LaunchedEffect
     // keyed only on stable references so neither currentPage, isScrollInProgress, nor
@@ -114,10 +115,12 @@ private fun HomePageContent(
     viewModel: LauncherViewModel,
     liveArea: LiveAreaState,
 ) {
-    val focusedSlotIndexProvider = remember(viewModel, pageIndex) {
+    val focusedSlotIndexProvider = remember(viewModel, liveArea, pageIndex) {
         {
             val focused = viewModel.focusedSlot
-            if (viewModel.showFocusRing && focused is SlotLocation.Home && focused.pageIndex == pageIndex) {
+            if (viewModel.showFocusRing && !liveArea.isOnCard &&
+                focused is SlotLocation.Home && focused.pageIndex == pageIndex
+            ) {
                 focused.slotIndex
             } else {
                 null
@@ -128,7 +131,7 @@ private fun HomePageContent(
     PageGrid(
         modifier = Modifier.padding(horizontal = 24.dp),
         focusedSlotIndexProvider = focusedSlotIndexProvider,
-        focusRingDiameter = GRID_BUBBLE_SIZE + 2.dp,
+        bubbleSize = GRID_BUBBLE_SIZE,
     ) { slotIndex ->
         when (val item = page.slots.getOrNull(slotIndex)) {
             is GridItem.Entry -> {
