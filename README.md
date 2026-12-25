@@ -8,6 +8,7 @@ A PS Vita style launcher for Android devices/handhelds featuring music and sound
 - edit mode for icon rearrangement
 - PS Vita system sounds and looped music
 - custom background music
+- background music pauses while another app is playing media
 - sfx & music audio mix adjustment
 - color theme backgrounds
 - support for custom photo and Android live wallpapers

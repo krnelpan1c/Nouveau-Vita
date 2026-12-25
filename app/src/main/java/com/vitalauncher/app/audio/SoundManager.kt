@@ -3,9 +3,12 @@ package com.vitalauncher.app.audio
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.media.MediaPlayer
 import android.media.SoundPool
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import com.vitalauncher.app.R
 import java.io.File
 import java.util.concurrent.Executors
@@ -15,7 +18,8 @@ import java.util.concurrent.Executors
  * [SoundPool] for the short one-shot UI sounds (low-latency, several can overlap) and a looping
  * [MediaPlayer] for the menu music bed. [onActivityResume]/[onActivityPause] tie the music to the
  * activity lifecycle: it pauses whenever another app comes to the foreground and picks back up
- * when the user returns, and [notifyAppLaunched] both plays the launch chime and arms the one-shot
+ * when the user returns. It also stays silent while another app is playing media, such as a music
+ * player in the background; sound effects always play. [notifyAppLaunched] both plays the launch chime and arms the one-shot
  * "returned home" chime for the next resume.
  */
 object SoundManager {
@@ -40,6 +44,41 @@ object SoundManager {
     private var launchAppId = 0
     private var returnHomeId = 0
     private var pageSwipeId = 0
+
+    private const val MUSIC_RETURN_DELAY_MS = 1000L
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var audioManager: AudioManager? = null
+
+    // Only accessed on the main thread.
+    private var inForeground = false
+    private var otherMediaPlaying = false
+
+    private val playbackCallback = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>) {
+            val playing = hasOtherMedia(configs)
+            if (playing == otherMediaPlaying) return
+            otherMediaPlaying = playing
+            mainHandler.removeCallbacks(updateMusic)
+            // Wait a moment before coming back, so the gap between two songs stays quiet.
+            if (playing) updateMusic.run() else mainHandler.postDelayed(updateMusic, MUSIC_RETURN_DELAY_MS)
+        }
+    }
+
+    /** Starts or pauses the menu music to match whether it should be heard right now. */
+    private val updateMusic = Runnable {
+        menuMusic?.let {
+            val wanted = inForeground && !otherMediaPlaying
+            if (wanted && !it.isPlaying) it.start() else if (!wanted && it.isPlaying) it.pause()
+        }
+    }
+
+    /** Android hides which app each entry belongs to, but everything of ours is tagged USAGE_GAME
+     * (see [launcherAudioAttributes]). Apps that don't tag their audio at all count as media. */
+    private fun hasOtherMedia(configs: List<AudioPlaybackConfiguration>): Boolean = configs.any {
+        val usage = it.audioAttributes.usage
+        usage == AudioAttributes.USAGE_MEDIA || usage == AudioAttributes.USAGE_UNKNOWN
+    }
 
     /** Set right before an app is launched; consumed on the next [onActivityResume] so the "back
      * home" chime plays only when actually returning from that launch, not on cold start. */
@@ -73,6 +112,7 @@ object SoundManager {
         this.owner = owner
         if (soundPool != null) return
         val appContext = context.applicationContext
+        audioManager = appContext.getSystemService(AudioManager::class.java)
 
         val pool = SoundPool.Builder()
             .setMaxStreams(4)
@@ -153,7 +193,8 @@ object SoundManager {
         val old = menuMusic
         old?.release()
         menuMusic = buildMusicPlayer(context)
-        menuMusic?.start()
+        // Can be called from a worker thread.
+        mainHandler.post(updateMusic)
     }
 
     /** Switches to the previously added custom track, if one exists. */
@@ -219,18 +260,26 @@ object SoundManager {
         awaitingReturnHome = true
     }
 
-    /** Resumes the menu music and, if the user is returning from a launched app rather than just
+    /** Resumes the menu music (unless other media is playing) and, if the user is returning from a launched app rather than just
      * cold-starting, plays the "back home" chime. */
     fun onActivityResume() {
         if (awaitingReturnHome) {
             awaitingReturnHome = false
             play(returnHomeId)
         }
-        menuMusic?.let { if (!it.isPlaying) it.start() }
+        audioManager?.let {
+            if (!inForeground) it.registerAudioPlaybackCallback(playbackCallback, mainHandler)
+            otherMediaPlaying = hasOtherMedia(it.activePlaybackConfigurations)
+        }
+        inForeground = true
+        updateMusic.run()
     }
 
     fun onActivityPause() {
-        menuMusic?.let { if (it.isPlaying) it.pause() }
+        if (inForeground) audioManager?.unregisterAudioPlaybackCallback(playbackCallback)
+        inForeground = false
+        mainHandler.removeCallbacks(updateMusic)
+        updateMusic.run()
     }
 
     /** Frees the players, unless a newer activity has since taken them over: Android can deliver
