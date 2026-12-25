@@ -23,6 +23,9 @@ object SoundManager {
     private var soundPool: SoundPool? = null
     private var menuMusic: MediaPlayer? = null
 
+    /** The activity instance currently relying on the players; see [release]. */
+    private var owner: Any? = null
+
     /** Dedicated daemon worker for SoundPool.play() so AudioFlinger/JNI lock contention never
      * stalls a 120 Hz UI frame when crossing page boundaries mid-swipe. */
     private val sfxExecutor = Executors.newSingleThreadExecutor { runnable ->
@@ -64,7 +67,10 @@ object SoundManager {
             .build()
     }
 
-    fun init(context: Context) {
+    /** Call from every activity onCreate. Makes [owner] the current user of the players, and
+     * builds them if they don't already exist. */
+    fun init(context: Context, owner: Any) {
+        this.owner = owner
         if (soundPool != null) return
         val appContext = context.applicationContext
 
@@ -227,7 +233,11 @@ object SoundManager {
         menuMusic?.let { if (it.isPlaying) it.pause() }
     }
 
-    fun release() {
+    /** Frees the players, unless a newer activity has since taken them over: Android can deliver
+     * an old instance's onDestroy after its replacement has already been created. */
+    fun release(owner: Any) {
+        if (this.owner !== owner) return
+        this.owner = null
         soundPool?.release()
         soundPool = null
         menuMusic?.release()

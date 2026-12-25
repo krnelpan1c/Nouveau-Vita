@@ -88,12 +88,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Forces the ViewModel (and with it, SoundManager.init) to be created synchronously here
-        // rather than lazily whenever Compose first reads `viewModel` — that first read happens
-        // inside setContent{} below, which isn't composed until the next frame, i.e. after
-        // onResume() already ran. SoundManager.onActivityResume() in onResume() needs the
-        // MediaPlayer to already exist so it can actually start the menu music on cold start,
-        // instead of silently no-oping and only starting it after the next app launch/return.
+        // Must happen here, not in the ViewModel: the ViewModel outlives an activity recreation, so
+        // its init block wouldn't run again to restore audio. It also has to precede onResume(),
+        // which starts the menu music.
+        SoundManager.init(this, owner = this)
+        // Created eagerly so the saved layout starts loading before the first composition.
         viewModel
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
@@ -169,7 +168,9 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         PerformanceBooster.close()
-        SoundManager.release()
+        // A wallpaper change recreates the activity (Android 12+ regenerates the system colors), as
+        // do dark mode, font size, etc. Keep the audio loaded for the replacement instance.
+        if (!isChangingConfigurations) SoundManager.release(this)
     }
 
     /** Hides the real status and navigation bars so only our own Vita-style bar shows; a swipe

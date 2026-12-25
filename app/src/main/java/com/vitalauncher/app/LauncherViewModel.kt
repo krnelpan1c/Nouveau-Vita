@@ -148,7 +148,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     init {
-        SoundManager.init(application)
         viewModelScope.launch {
             val apps = AppRepository.loadLaunchableApps(application)
             indexLoadedApps(apps)
