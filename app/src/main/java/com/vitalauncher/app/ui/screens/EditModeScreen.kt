@@ -64,8 +64,6 @@ import com.vitalauncher.app.ui.components.PageIndicatorDots
 import com.vitalauncher.app.ui.components.VitaPagerState
 import com.vitalauncher.app.ui.components.VitaVerticalPager
 import com.vitalauncher.app.ui.components.rememberVitaPagerState
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -122,18 +120,7 @@ fun EditModeScreen(
                 }
         }
 
-        launch {
-            snapshotFlow { pagerState.isScrollInProgress }
-                .distinctUntilChanged()
-                .collectLatest { scrolling ->
-                    if (!scrolling) return@collectLatest
-                    PerformanceBooster.boostScrollTick()
-                    while (true) {
-                        delay(48)
-                        PerformanceBooster.boostScrollTick()
-                    }
-                }
-        }
+        launch { PerformanceBooster.boostWhile { pagerState.isScrollInProgress } }
     }
 
     // Plain HashMap (not SnapshotStateMap) storing each badge's LayoutCoordinates so scrolling

@@ -188,10 +188,13 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         liveArea.dispose()
-        PerformanceBooster.close()
         // A wallpaper change recreates the activity (Android 12+ regenerates the system colors), as
-        // do dark mode, font size, etc. Keep the audio loaded for the replacement instance.
-        if (!isChangingConfigurations) SoundManager.release(this)
+        // do dark mode, font size, etc. Keep these going for the replacement instance, which may
+        // already have been created by now.
+        if (!isChangingConfigurations) {
+            PerformanceBooster.close()
+            SoundManager.release(this)
+        }
     }
 
     /** Hides the real status and navigation bars so only our own Vita-style bar shows; a swipe
@@ -229,6 +232,14 @@ class MainActivity : ComponentActivity() {
             when (event.action) {
                 KeyEvent.ACTION_DOWN -> tryNavigate(direction)
                 KeyEvent.ACTION_UP -> if (navDirectionHeld == direction) navDirectionHeld = null
+            }
+            return true
+        }
+        if (event.keyCode == KeyEvent.KEYCODE_BUTTON_L1 || event.keyCode == KeyEvent.KEYCODE_BUTTON_R1) {
+            // Like swiping, this works from the home screen too, but not in edit mode or menus.
+            val pressed = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+            if (pressed && !menuOpen && !viewModel.isEditMode) {
+                liveArea.stepPage(if (event.keyCode == KeyEvent.KEYCODE_BUTTON_L1) -1 else 1)
             }
             return true
         }

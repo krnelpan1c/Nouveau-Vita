@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vitalauncher.app.model.AppInfo
+import com.vitalauncher.app.model.AppRepository.frozen
 import com.vitalauncher.app.model.FolderInfo
 import com.vitalauncher.app.ui.theme.VitaColors
 import java.util.concurrent.ConcurrentHashMap
@@ -95,8 +96,7 @@ private object BubbleOverlayCache {
             )
         }
         canvas.drawCircle(cx, cy, shadowRadius, paint)
-        bmp.prepareToDraw()
-        return CachedShadow(bmp.asImageBitmap(), pad)
+        return CachedShadow(bmp.frozen().asImageBitmap(), pad)
     }
 
     private fun buildGloss(sizePx: Int, showRimShade: Boolean): ImageBitmap {
@@ -163,8 +163,7 @@ private object BubbleOverlayCache {
         )
         canvas.drawCircle(cx, cy, radius, paint)
 
-        bmp.prepareToDraw()
-        return bmp.asImageBitmap()
+        return bmp.frozen().asImageBitmap()
     }
 }
 

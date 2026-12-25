@@ -16,16 +16,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
-import com.vitalauncher.app.ui.theme.VitaColors
 
 // Menus keep real keyboard focus for the next key press, including in touch mode.
 internal val LocalShowMenuFocus = compositionLocalOf { false }
@@ -34,6 +32,7 @@ internal fun KeyEvent.isNavigationPress(): Boolean = action == KeyEvent.ACTION_D
     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
     KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER,
     KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y,
+    KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1,
     KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_SPACE,
     KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_ESCAPE -> true
     else -> false
@@ -61,14 +60,13 @@ internal class MenuFocus(count: Int, initialIndex: Int = 0) {
         val target = bounds[selected].value ?: return Modifier
         val top = animateFloatAsState(target.top, CURSOR_SPRING, label = "menuCursorY")
         val height = animateFloatAsState(target.height, CURSOR_SPRING, label = "menuCursorHeight")
+        val pulse = rememberSelectionPulse()
         return Modifier.drawBehind {
-            val stroke = 2.dp.toPx()
-            val origin = Offset(stroke / 2f, top.value + stroke / 2f)
-            val extent = Size(size.width - stroke, height.value - stroke)
-            val radius = CornerRadius(8.dp.toPx() - stroke / 2f)
-            val color = VitaColors.GrabbedRing
-            drawRoundRect(color.copy(alpha = 0.17f), origin, extent, radius)
-            drawRoundRect(color, origin, extent, radius, style = Stroke(stroke))
+            val line = 2.dp.toPx()
+            // Keep the halo inside the row too, since menus clip whatever scrolls past their edges.
+            val inset = line * 1.5f
+            val row = Rect(Offset(0f, top.value), Size(size.width, height.value)).deflate(inset)
+            drawSelectionGlow(row, 8.dp.toPx() - inset, line, pulse.value)
         }
     }
 

@@ -29,8 +29,6 @@ import com.vitalauncher.app.ui.components.STATUS_BAR_HEIGHT
 import com.vitalauncher.app.ui.components.VitaPagerState
 import com.vitalauncher.app.ui.components.VitaVerticalPager
 import com.vitalauncher.app.ui.components.rememberVitaPagerState
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -57,18 +55,7 @@ fun HomeScreen(viewModel: LauncherViewModel, liveArea: LiveAreaState, modifier: 
                 }
         }
 
-        launch {
-            snapshotFlow { pagerState.isScrollInProgress }
-                .distinctUntilChanged()
-                .collectLatest { scrolling ->
-                    if (!scrolling) return@collectLatest
-                    PerformanceBooster.boostScrollTick()
-                    while (true) {
-                        delay(48)
-                        PerformanceBooster.boostScrollTick()
-                    }
-                }
-        }
+        launch { PerformanceBooster.boostWhile { pagerState.isScrollInProgress } }
 
         launch {
             snapshotFlow { if (viewModel.isEditMode) null else viewModel.pendingPageScrollTo }

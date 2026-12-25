@@ -4,6 +4,9 @@ import android.content.Context
 import android.os.Build
 import android.os.PerformanceHintManager
 import android.os.Process
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -79,11 +82,21 @@ object PerformanceBooster {
     }
 
     /** Signals ongoing 120 Hz scroll work while a pager gesture/fling is active. */
-    fun boostScrollTick() {
+    private fun boostScrollTick() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val session = hintSession ?: return
         hintExecutor.execute {
             runCatching { session.reportActualWorkDuration(SCROLL_REPORT_DURATION_NS) }
+        }
+    }
+
+    /** Keeps signalling scroll work for as long as [isMoving], until cancelled. */
+    suspend fun boostWhile(isMoving: () -> Boolean) {
+        snapshotFlow(isMoving).collectLatest { moving ->
+            while (moving) {
+                boostScrollTick()
+                delay(48)
+            }
         }
     }
 

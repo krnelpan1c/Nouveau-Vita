@@ -56,6 +56,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val recentApps: SnapshotStateList<AppInfo> = mutableStateListOf()
 
     private var appsByPackage: Map<String, AppInfo> = emptyMap()
+    private var appsByKey: Map<String, AppInfo> = emptyMap()
 
     private val iconStore = CustomIconStore(application)
     private val iconLock = Mutex()
@@ -158,6 +159,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     init {
         viewModelScope.launch {
+            // Taken first so that the first return from another app doesn't reload everything.
+            lastSyncSignature = AppRepository.installedSignature(application)
             val apps = AppRepository.loadLaunchableApps(application)
             indexLoadedApps(apps)
             val restored = LauncherStateStore.load(application, apps)
@@ -203,6 +206,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
         }
         appsByPackage = byPkg
+        appsByKey = apps.associateBy { it.key }
     }
 
     /** Launches [app], plays the launch sound, and bumps it to the front of [recentApps]. */
@@ -247,8 +251,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    suspend fun loadLiveArea(app: AppInfo): LiveAreaContent =
-        AppRepository.loadLiveArea(getApplication(), app, LiveAreaGrid.MAX_SHORTCUTS)
+    suspend fun loadLiveArea(app: AppInfo, previous: LiveAreaContent?): LiveAreaContent =
+        AppRepository.loadLiveArea(getApplication(), app, previous, LiveAreaGrid.MAX_SHORTCUTS)
 
     /** Another app may have been in front since the last call. */
     fun onReturnedToLauncher() {
@@ -277,6 +281,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (isLoading) return
         recentsRefreshJob?.cancel()
         recentsRefreshJob = viewModelScope.launch {
+            // Resuming and regaining focus both ask for this, moments apart. Only query once.
+            if (followUp) delay(100)
             if (!syncRecentAppsOnce()) return@launch
             if (!followUp) return@launch
             delay(350)
@@ -361,20 +367,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
      * from [MainActivity.onResume], since returning from the system "app info"/uninstall screen
      * (reached via [onInformationRequested]) or from an install flow (e.g. the Play Store) both
      * land back here — this is the only reliable point to notice either change. */
-    private var lastSyncSignature: Set<String>? = null
+    private var lastSyncSignature: Map<String, String> = emptyMap()
 
     fun syncInstalledApps() {
         if (isLoading) return
         viewModelScope.launch {
             // Returning home from another app is the most common trigger, and decoding every app's
             // icon on each return competes with the UI for CPU/memory while the home screen is
-            // animating back in. Skip the full reload unless the installed set actually changed.
+            // animating back in. Only load what was installed or updated since last time.
             val signature = AppRepository.installedSignature(getApplication())
             if (signature == lastSyncSignature) return@launch
+            val unchanged = appsByKey.filterKeys { it in signature && signature[it] == lastSyncSignature[it] }
             lastSyncSignature = signature
-            val apps = AppRepository.loadLaunchableApps(getApplication())
+            val apps = AppRepository.loadLaunchableApps(getApplication(), known = unchanged)
             indexLoadedApps(apps)
-            val appsByKey = apps.associateBy { it.key }
+            val appsByKey = appsByKey
             val installedKeys = appsByKey.keys
             // Shortcuts can only be read while we're the default launcher; otherwise keep the
             // ones already placed rather than mistaking "can't read" for "was removed".
@@ -393,12 +400,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             for (page in pages) {
                 for (i in page.slots.indices) {
                     when (val slot = page.slots[i]) {
-                        is GridItem.Entry -> if (isGone(slot.app)) page.slots[i] = null
+                        is GridItem.Entry -> if (isGone(slot.app)) {
+                            page.slots[i] = null
+                        } else {
+                            val current = appsByKey[slot.app.key]
+                            if (current != null && current != slot.app) page.slots[i] = GridItem.Entry(current)
+                        }
                         is GridItem.FolderEntry -> {
                             val folder = slot.folder
                             for (j in folder.items.indices) {
                                 val app = folder.items[j]
-                                if (app != null && isGone(app)) folder.items[j] = null
+                                if (app == null) continue
+                                if (isGone(app)) {
+                                    folder.items[j] = null
+                                } else {
+                                    val current = appsByKey[app.key]
+                                    if (current != null && current != app) folder.items[j] = current
+                                }
                             }
                             if (folder.isEmpty()) {
                                 if (openFolder?.id == folder.id) closeFolder()

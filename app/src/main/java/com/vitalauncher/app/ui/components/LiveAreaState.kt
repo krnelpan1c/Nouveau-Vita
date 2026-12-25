@@ -120,8 +120,7 @@ class LiveAreaState(
     private var falling: AppInfo? = null
 
     /** Hides cards to the right while the left neighbour slides into a removed card's place. */
-    internal var hideRightCards by mutableStateOf(false)
-        private set
+    private var hideRightCards by mutableStateOf(false)
 
     private var pageJob: Job? = null
     private var peelJob: Job? = null
@@ -137,6 +136,7 @@ class LiveAreaState(
     /** Continuous page position. Read only while drawing. */
     val position: Float get() = currentPage + residual
     val isOnCard: Boolean get() = currentPage > 0
+    val isMoving: Boolean get() = opening != null || residual != 0f
     val busy: Boolean get() = opening != null || removing
 
     /** How far the home layer has moved off to the left, in screen widths. */
@@ -146,6 +146,12 @@ class LiveAreaState(
             val t = (motion.elapsedMs / 130f).coerceIn(0f, 1f)
             return maxOf(position, t * t * (2f - t))
         }
+
+    /** Whether any of the card on [page] is on screen. */
+    internal fun showsCard(page: Int): Boolean {
+        val offset = page - position
+        return abs(offset) < 1f && !(hideRightCards && page > currentPage)
+    }
 
     fun peelOf(key: String): Offset = if (peelingKey == key) peelTip else PEEL_REST
 
@@ -194,6 +200,13 @@ class LiveAreaState(
     /** Steps from the home screen onto the first card. */
     fun showFirstCard() {
         if (!busy && cards.isNotEmpty()) scrollTo(1)
+    }
+
+    /** L1/R1: one page left or right, whatever the selection cursor is on. */
+    fun stepPage(delta: Int) {
+        if (busy || peelingKey != null) return
+        val target = currentPage + delta
+        if (target in 0..cards.size) scrollTo(target)
     }
 
     private fun scrollTo(page: Int, initialVelocity: Float = pageVelocity) {
@@ -390,7 +403,6 @@ class LiveAreaState(
         residual = 1f
         focusedItem = 0
         onCloseCard(card)
-        contents.remove(card.key)
         peelingKey = null
         peelTip = PEEL_REST
     }

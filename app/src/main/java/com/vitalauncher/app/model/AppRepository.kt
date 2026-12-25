@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
@@ -27,7 +28,12 @@ object AppRepository {
     internal const val ICON_SIZE_PX = 192
     private const val CARD_ICON_SIZE_PX = 512
 
-    suspend fun loadLaunchableApps(context: Context): List<AppInfo> = withContext(Dispatchers.IO) {
+    /** Apps already in [known] (by [AppInfo.key]) are reused rather than having their icons decoded
+     * into a second copy. */
+    suspend fun loadLaunchableApps(
+        context: Context,
+        known: Map<String, AppInfo> = emptyMap(),
+    ): List<AppInfo> = withContext(Dispatchers.IO) {
         val pm = context.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val ownPackage = context.packageName
@@ -37,6 +43,7 @@ object AppRepository {
             .filter { it.activityInfo.packageName != ownPackage }
             .map { resolveInfo ->
                 val activityInfo = resolveInfo.activityInfo
+                known["${activityInfo.packageName}/${activityInfo.name}"]?.let { return@map it }
                 val label = resolveInfo.loadLabel(pm).toString()
                 val iconDrawable = resolveInfo.loadIcon(pm)
                 val bitmap = toCircularImageBitmap(iconDrawable)
@@ -49,7 +56,7 @@ object AppRepository {
             }
             .distinctBy { it.key }
             .sortedBy { it.label.lowercase() }
-            .plus(loadPinnedShortcuts(context))
+            .plus(loadPinnedShortcuts(context, known))
     }
 
     /** Renders [drawable] into a pre-clipped anti-aliased circular [ImageBitmap] once on a worker
@@ -89,24 +96,36 @@ object AppRepository {
             }
         }
         canvas.drawCircle(0f, 0f, radius, paint)
-        out.prepareToDraw()
-        return out
+        return out.frozen()
+    }
+
+    /** An immutable copy, replacing this bitmap. While drawing, the system has to check and pin every
+     * mutable bitmap on screen each frame in case its pixels have changed; it can skip these. */
+    internal fun Bitmap.frozen(): Bitmap {
+        val copy: Bitmap? = copy(Bitmap.Config.ARGB_8888, false)
+        if (copy != null) recycle()
+        return (copy ?: this).apply { prepareToDraw() }
     }
 
     /** A cheap fingerprint of what's installed/pinned right now (no icon decoding), so callers can
-     * tell whether a full [loadLaunchableApps] reload is needed at all. */
-    suspend fun installedSignature(context: Context): Set<String> = withContext(Dispatchers.IO) {
+     * tell whether a [loadLaunchableApps] reload is needed at all, and for which apps. Maps each
+     * [AppInfo.key] to something that changes when that app or shortcut is updated. */
+    suspend fun installedSignature(context: Context): Map<String, String> = withContext(Dispatchers.IO) {
         val pm = context.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val keys = pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
             .filter { it.activityInfo.packageName != context.packageName }
-            .mapTo(mutableSetOf()) { "${it.activityInfo.packageName}/${it.activityInfo.name}" }
+            .associateTo(mutableMapOf()) {
+                // Every update installs to a new path.
+                "${it.activityInfo.packageName}/${it.activityInfo.name}" to
+                    it.activityInfo.applicationInfo?.sourceDir.orEmpty()
+            }
         if (hasShortcutHostPermission(context)) {
             try {
                 val launcherApps = context.getSystemService(LauncherApps::class.java)
                 val query = LauncherApps.ShortcutQuery().setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
                 launcherApps?.getShortcuts(query, Process.myUserHandle())?.forEach {
-                    if (it.isEnabled) keys.add("shortcut:${it.`package`}/${it.id}")
+                    if (it.isEnabled) keys["shortcut:${it.`package`}/${it.id}"] = it.lastChangedTimestamp.toString()
                 }
             } catch (e: Exception) {
             }
@@ -124,7 +143,7 @@ object AppRepository {
 
     /** Shortcuts other apps asked us to pin (see PinShortcutActivity). Empty if we aren't the
      * default launcher or the query fails. */
-    private fun loadPinnedShortcuts(context: Context): List<AppInfo> {
+    private fun loadPinnedShortcuts(context: Context, known: Map<String, AppInfo>): List<AppInfo> {
         val launcherApps = context.getSystemService(LauncherApps::class.java) ?: return emptyList()
         if (!hasShortcutHostPermission(context)) return emptyList()
         return try {
@@ -133,6 +152,7 @@ object AppRepository {
             shortcuts
                 .filter { it.isEnabled }
                 .mapNotNull { info ->
+                    known["shortcut:${info.`package`}/${info.id}"]?.let { return@mapNotNull it }
                     val label = (info.shortLabel ?: info.longLabel)?.toString() ?: return@mapNotNull null
                     val drawable = launcherApps.getShortcutIconDrawable(info, 0)
                         ?: runCatching { context.packageManager.getApplicationIcon(info.`package`) }.getOrNull()
@@ -150,20 +170,38 @@ object AppRepository {
         }
     }
 
-    /** Loads what [app]'s LiveArea card shows. A pinned shortcut's card has no shortcuts itself. */
-    suspend fun loadLiveArea(context: Context, app: AppInfo, maxShortcuts: Int): LiveAreaContent =
-        withContext(Dispatchers.IO) {
-            if (app.isShortcut) return@withContext LiveAreaContent(null, emptyList())
-            val icon = runCatching {
-                val component = ComponentName(app.packageName, app.activityClassName)
-                toCircularImageBitmap(context.packageManager.getActivityIcon(component), CARD_ICON_SIZE_PX)
-            }.getOrNull()
-            LiveAreaContent(icon, loadAppShortcuts(context, app, maxShortcuts))
+    /** Loads what [app]'s LiveArea card shows, or refreshes [loaded], which is returned as is when
+     * nothing has changed. A pinned shortcut's card has no shortcuts itself. */
+    suspend fun loadLiveArea(
+        context: Context,
+        app: AppInfo,
+        loaded: LiveAreaContent?,
+        maxShortcuts: Int,
+    ): LiveAreaContent = withContext(Dispatchers.IO) {
+        val previous = loaded?.takeIf { it.source == app }
+        if (app.isShortcut) return@withContext previous ?: LiveAreaContent(null, emptyList(), source = app)
+        val infos = queryAppShortcuts(context, app, maxShortcuts)
+        val versions = infos.associate { it.id to it.lastChangedTimestamp }
+        if (previous != null && previous.shortcutVersions == versions &&
+            previous.shortcutVersions.keys.toList() == versions.keys.toList()
+        ) {
+            return@withContext previous
         }
+        val icon = previous?.icon ?: runCatching {
+            val component = ComponentName(app.packageName, app.activityClassName)
+            toCircularImageBitmap(context.packageManager.getActivityIcon(component), CARD_ICON_SIZE_PX)
+        }.getOrNull()
+        val shortcuts = infos.mapNotNull { info ->
+            previous?.shortcuts
+                ?.find { it.shortcutId == info.id && previous.shortcutVersions[info.id] == versions[info.id] }
+                ?: loadAppShortcut(context, app, info)
+        }
+        LiveAreaContent(icon, shortcuts, versions, app)
+    }
 
     /** The shortcuts [app] publishes for its long-press menu, in the order launchers list them.
      * Android only reveals these to the default home app, so this is empty otherwise. */
-    private fun loadAppShortcuts(context: Context, app: AppInfo, max: Int): List<AppInfo> {
+    private fun queryAppShortcuts(context: Context, app: AppInfo, max: Int): List<ShortcutInfo> {
         if (!hasShortcutHostPermission(context)) return emptyList()
         return try {
             val launcherApps = context.getSystemService(LauncherApps::class.java) ?: return emptyList()
@@ -177,20 +215,23 @@ object AppRepository {
                 .distinctBy { it.id }
                 .sortedWith(compareBy({ !it.isDeclaredInManifest }, { it.rank }))
                 .take(max)
-                .mapNotNull { info ->
-                    val label = (info.shortLabel ?: info.longLabel)?.toString() ?: return@mapNotNull null
-                    val icon = runCatching { launcherApps.getShortcutIconDrawable(info, 0) }.getOrNull()
-                    AppInfo(
-                        packageName = app.packageName,
-                        activityClassName = "",
-                        label = label,
-                        icon = icon?.let { toCircularImageBitmap(it) } ?: app.icon,
-                        shortcutId = info.id,
-                    )
-                }
         } catch (e: Exception) {
             emptyList()
         }
+    }
+
+    private fun loadAppShortcut(context: Context, app: AppInfo, info: ShortcutInfo): AppInfo? {
+        val label = (info.shortLabel ?: info.longLabel)?.toString() ?: return null
+        val icon = runCatching {
+            context.getSystemService(LauncherApps::class.java)?.getShortcutIconDrawable(info, 0)
+        }.getOrNull()
+        return AppInfo(
+            packageName = app.packageName,
+            activityClassName = "",
+            label = label,
+            icon = icon?.let { toCircularImageBitmap(it) } ?: app.icon,
+            shortcutId = info.id,
+        )
     }
 
     /** Releases a pinned shortcut so it no longer comes back after being removed from the grid. */

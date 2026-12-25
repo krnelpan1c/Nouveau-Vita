@@ -1,13 +1,9 @@
 package com.vitalauncher.app.ui.components
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateValueAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -30,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -50,12 +47,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
@@ -64,10 +61,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import com.vitalauncher.app.PerformanceBooster
 import com.vitalauncher.app.model.AppInfo
 import com.vitalauncher.app.model.LiveAreaContent
 import com.vitalauncher.app.ui.theme.CardColors
-import com.vitalauncher.app.ui.theme.VitaColors
 import com.vitalauncher.app.ui.theme.cardColorsFor
 import kotlinx.coroutines.flow.first
 import kotlin.math.PI
@@ -125,7 +122,7 @@ internal fun LiveAreaLayer(
     cards: List<AppInfo>,
     showHomeArrow: Boolean,
     showCursor: Boolean,
-    loadContent: suspend (AppInfo) -> LiveAreaContent,
+    loadContent: suspend (AppInfo, previous: LiveAreaContent?) -> LiveAreaContent,
 ) {
     // Positions here are physical (the corner peels from the right, home is on the left).
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -133,6 +130,7 @@ internal fun LiveAreaLayer(
             derivedStateOf { state.currentKey != null && !state.isOnCard }
         }
         LaunchedEffect(cardMissing) { if (cardMissing) state.forgetMissingCard() }
+        LaunchedEffect(state) { PerformanceBooster.boostWhile { state.isMoving } }
 
         cards.forEachIndexed { index, app ->
             key(app.key) {
@@ -158,30 +156,36 @@ private fun LiveAreaCard(
     app: AppInfo,
     page: Int,
     showCursor: Boolean,
-    loadContent: suspend (AppInfo) -> LiveAreaContent,
+    loadContent: suspend (AppInfo, previous: LiveAreaContent?) -> LiveAreaContent,
 ) {
     val key = app.key
-    LaunchedEffect(app, state.refreshEpoch) { state.contents[key] = loadContent(app) }
+    LaunchedEffect(app, state.refreshEpoch) { state.contents[key] = loadContent(app, state.contents[key]) }
+    DisposableEffect(state, key) {
+        onDispose { state.contents.remove(key) }
+    }
     val content = state.contents[key]
     val customIcon = LocalCustomIcons.current[key]
     val colors = remember(app.icon, customIcon) { cardColorsFor(customIcon ?: app.icon) }
     val shortcuts = content?.shortcuts.orEmpty()
     val isCurrent by remember(state, key) { derivedStateOf { state.currentKey == key } }
 
+    val onScreen by remember(state, page) { derivedStateOf { state.showsCard(page) } }
+
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
+            // Cards stay composed so paging never hitches, but one that's off screen isn't placed:
+            // that takes it out of drawing and touch entirely, so open cards don't slow down Home.
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                layout(placeable.width, placeable.height) { if (onScreen) placeable.place(0, 0) }
+            }
             .padding(top = STATUS_BAR_HEIGHT)
             .graphicsLayer {
                 val offset = page - state.position
                 val width = size.width
-                val hidden = abs(offset) >= 1f || (state.hideRightCards && offset > 0f && !isCurrent)
-                alpha = if (hidden) 0f else 1f
                 translationX = offset * width
-                if (hidden) {
-                    // Also keep a hidden card from catching touches.
-                    translationX = width * 2f
-                } else if (offset > 0f) {
+                if (offset > 0f) {
                     // A card to the right swings in like a door, its near edge set back.
                     val halfCard = 0.5f - CARD_SIDE_MARGIN
                     val radians = offset * TURN_DEGREES * PI.toFloat() / 180f
@@ -451,23 +455,13 @@ private fun CardCursor(state: LiveAreaState, cardKey: String, target: Rect, h: F
         }.first { it }
         appear.animateTo(1f, tween(220))
     }
-    val pulse by rememberInfiniteTransition(label = "cursorPulse").animateFloat(
-        initialValue = 0.08f,
-        targetValue = 0.34f,
-        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
-        label = "cursorPulse",
-    )
+    val pulse = rememberSelectionPulse()
     Box(
-        Modifier.fillMaxSize().drawBehind {
+        // Its own layer, so pulsing doesn't redraw the rest of the card every frame.
+        Modifier.fillMaxSize().graphicsLayer {}.drawBehind {
             val shown = appear.value
             if (shown <= 0f) return@drawBehind
-            val r = rect.inflate(h * 0.05f * (1f - shown))
-            val line = h * 0.006f
-            val radius = CornerRadius(corner)
-            val glow = VitaColors.GrabbedRing
-            drawRoundRect(glow, r.topLeft, r.size, radius, alpha = pulse * shown)
-            drawRoundRect(glow, r.topLeft, r.size, radius, Stroke(line * 3f), alpha = 0.3f * shown)
-            drawRoundRect(glow, r.topLeft, r.size, radius, Stroke(line), alpha = shown)
+            drawSelectionGlow(rect.inflate(h * 0.05f * (1f - shown)), corner, h * 0.006f, pulse.value, shown)
         },
     )
 }

@@ -6,13 +6,10 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -24,8 +21,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -35,7 +33,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.vitalauncher.app.model.ROW_SLOT_COUNTS
-import com.vitalauncher.app.ui.theme.VitaColors
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -313,6 +310,7 @@ private fun FocusCursor(
 ) {
     val animatedLeft = animateFloatAsState(left, CURSOR_SPRING, label = "cursorX")
     val animatedTop = animateFloatAsState(top, CURSOR_SPRING, label = "cursorY")
+    val pulse = rememberSelectionPulse()
 
     Box(
         modifier = Modifier
@@ -320,21 +318,13 @@ private fun FocusCursor(
                 translationX = animatedLeft.value
                 translationY = animatedTop.value
             }
-            .size(diameter),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(CircleShape)
-                .background(VitaColors.GrabbedRing.copy(alpha = 0.22f)),
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(CircleShape)
-                .border(3.dp, VitaColors.GrabbedRing, CircleShape),
-        )
-    }
+            .size(diameter)
+            .drawBehind {
+                val line = 3.dp.toPx()
+                val ring = size.toRect().deflate(line / 2f)
+                drawSelectionGlow(ring, ring.height / 2f, line, pulse.value)
+            },
+    )
 }
 
 @Composable
