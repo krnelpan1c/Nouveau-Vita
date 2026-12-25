@@ -60,6 +60,7 @@ import java.util.Locale
 val STATUS_BAR_HEIGHT = 32.dp
 
 private const val MAX_STATUS_BAR_RECENTS = 6
+private const val STATUS_BAR_DIMMED_ALPHA = 0.5f
 private val STATUS_BAR_BUBBLE_SIZE = 20.dp
 private val STATUS_BAR_HOME_SLOT_WIDTH = 26.dp
 private val STATUS_BAR_APP_SLOT_WIDTH = 24.dp
@@ -143,6 +144,7 @@ private data class AnimatedRecentEntry(
 fun VitaStatusBar(
     recentApps: List<AppInfo> = emptyList(),
     modifier: Modifier = Modifier,
+    currentKey: String? = null,
     onHomeClick: (() -> Unit)? = null,
     onRecentAppClick: ((AppInfo) -> Unit)? = null,
 ) {
@@ -166,6 +168,7 @@ fun VitaStatusBar(
     ) {
         CenteredRecentCluster(
             recentApps = recentApps,
+            currentKey = currentKey,
             onHomeClick = onHomeClick,
             onRecentAppClick = onRecentAppClick,
             modifier = Modifier.fillMaxSize(),
@@ -194,11 +197,13 @@ fun VitaStatusBar(
  * Center-aligned cluster containing the Home icon (leftmost) and up to 6 recent app bubbles
  * ordered most recent (left) to oldest (right). Every item's horizontal position is driven in the
  * draw phase via `graphicsLayer`, so new arrivals, reopened apps sliding back to slot 0, and
- * removed apps all glide smoothly while keeping the whole group centered on the display.
+ * removed apps all glide smoothly while keeping the whole group centered on the display. The page
+ * being shown ([currentKey], or Home when null) is bright and the others are dimmed.
  */
 @Composable
 private fun CenteredRecentCluster(
     recentApps: List<AppInfo>,
+    currentKey: String?,
     onHomeClick: (() -> Unit)?,
     onRecentAppClick: ((AppInfo) -> Unit)?,
     modifier: Modifier = Modifier,
@@ -250,6 +255,11 @@ private fun CenteredRecentCluster(
         animationSpec = STATUS_BAR_SLIDE_SPRING,
         label = "statusBarHomeX",
     )
+    val homeAlpha by animateFloatAsState(
+        targetValue = if (currentKey == null) 1f else STATUS_BAR_DIMMED_ALPHA,
+        animationSpec = tween(200),
+        label = "statusBarHomeAlpha",
+    )
 
     Box(
         modifier = modifier,
@@ -259,7 +269,10 @@ private fun CenteredRecentCluster(
         Box(
             modifier = Modifier
                 .zIndex(2f)
-                .graphicsLayer { translationX = animatedHomeX }
+                .graphicsLayer {
+                    translationX = animatedHomeX
+                    alpha = homeAlpha
+                }
                 .width(STATUS_BAR_HOME_SLOT_WIDTH)
                 .fillMaxHeight()
                 .then(if (onHomeClick != null) Modifier.clickable { onHomeClick() } else Modifier),
@@ -282,6 +295,7 @@ private fun CenteredRecentCluster(
                     app = entry.app,
                     targetCenterX = targetCenterX,
                     enterOffsetPx = if (entry.targetIndex == 0) -(appW + gap) * 0.55f else 0f,
+                    isCurrent = entry.app.key == currentKey,
                     isMostRecent = entry.targetIndex == 0 && !entry.exiting,
                     exiting = entry.exiting,
                     onExitFinished = {
@@ -301,6 +315,7 @@ private fun AnimatedStatusBarAppBubble(
     app: AppInfo,
     targetCenterX: Float,
     enterOffsetPx: Float,
+    isCurrent: Boolean,
     isMostRecent: Boolean,
     exiting: Boolean,
     onExitFinished: () -> Unit,
@@ -309,6 +324,11 @@ private fun AnimatedStatusBarAppBubble(
     val animX = remember { Animatable(targetCenterX + enterOffsetPx) }
     val animScale = remember { Animatable(0.45f) }
     val animAlpha = remember { Animatable(0f) }
+    val pageAlpha by animateFloatAsState(
+        targetValue = if (isCurrent) 1f else STATUS_BAR_DIMMED_ALPHA,
+        animationSpec = tween(200),
+        label = "statusBarAppAlpha",
+    )
 
     LaunchedEffect(targetCenterX, exiting) {
         if (!exiting) {
@@ -339,7 +359,7 @@ private fun AnimatedStatusBarAppBubble(
                 translationX = animX.value
                 scaleX = animScale.value
                 scaleY = animScale.value
-                alpha = animAlpha.value
+                alpha = animAlpha.value * pageAlpha
             }
             .width(STATUS_BAR_APP_SLOT_WIDTH)
             .fillMaxHeight()

@@ -29,6 +29,11 @@ data class AppInfo(
     val key: String get() = if (shortcutId != null) "shortcut:$packageName/$shortcutId" else "$packageName/$activityClassName"
 }
 
+/** What a LiveArea card shows beyond its [AppInfo]: a large version of the app's icon (null if it
+ * can't be loaded) and the shortcuts a launcher would list on a long-press. */
+@Immutable
+data class LiveAreaContent(val icon: ImageBitmap?, val shortcuts: List<AppInfo>)
+
 /** A folder's contents are a fixed-size grid of slots, exactly like [Page] — not a compact list —
  * so an app can sit in any specific slot with real gaps around it. A compact list would silently
  * re-pack around whichever slot an app was dropped on, snapping it back next to the others. */

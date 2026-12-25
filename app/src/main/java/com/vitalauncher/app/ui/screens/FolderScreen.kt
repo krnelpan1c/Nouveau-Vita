@@ -40,7 +40,7 @@ import com.vitalauncher.app.LauncherViewModel
 import com.vitalauncher.app.audio.SoundManager
 import com.vitalauncher.app.model.FolderInfo
 import com.vitalauncher.app.model.SlotLocation
-import com.vitalauncher.app.ui.components.AppLaunchTransition
+import com.vitalauncher.app.ui.components.LiveAreaState
 import com.vitalauncher.app.ui.components.FOLDER_PITCH_SCALE
 import com.vitalauncher.app.ui.components.GRID_BUBBLE_SIZE
 import com.vitalauncher.app.ui.components.LaunchableAppBubble
@@ -51,10 +51,10 @@ import com.vitalauncher.app.ui.components.STATUS_BAR_HEIGHT
 fun FolderScreen(
     viewModel: LauncherViewModel,
     folder: FolderInfo,
-    appLaunch: AppLaunchTransition,
+    liveArea: LiveAreaState,
     modifier: Modifier = Modifier,
 ) {
-    BackHandler(enabled = true) {
+    BackHandler(enabled = !liveArea.isOnCard && !liveArea.busy) {
         if (viewModel.isEditMode) viewModel.cancelGrabOrExit() else viewModel.closeFolder()
     }
 
@@ -132,7 +132,7 @@ fun FolderScreen(
                     LaunchableAppBubble(
                         app = app,
                         size = GRID_BUBBLE_SIZE,
-                        transition = appLaunch,
+                        liveArea = liveArea,
                         onLongClick = {
                             viewModel.enterEditModeAndGrab(SlotLocation.InFolder(folder.id, slotIndex))
                         },

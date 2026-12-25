@@ -2,6 +2,8 @@ package com.vitalauncher.app.recents
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.IBinder
 import androidx.annotation.Keep
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -27,24 +29,59 @@ class ShizukuRecentsUserService : IRecentsService.Stub {
 
     override fun getRecentPackages(maxCount: Int): List<String> {
         val limit = maxCount.coerceIn(1, 32)
-        var process: Process? = null
         return try {
-            process = ProcessBuilder("dumpsys", "activity", "recents")
-                .redirectErrorStream(true)
-                .start()
-            val output = BufferedReader(InputStreamReader(process.inputStream)).use { reader ->
-                reader.readText()
-            }
-            process.waitFor()
-            parseRecentPackages(output, limit)
+            parseRecentPackages(run("dumpsys", "activity", "recents").output, limit)
         } catch (_: Throwable) {
             emptyList()
+        }
+    }
+
+    /** Force-stopping alone can leave the app's entry behind in recents, so its tasks go first. */
+    override fun closeApp(packageName: String): Boolean {
+        if (!PACKAGE_NAME_REGEX.matches(packageName)) return false
+        runCatching {
+            val taskIds = mutableMapOf<String, MutableList<Int>>()
+            parseRecentPackages(run("dumpsys", "activity", "recents").output, Int.MAX_VALUE, taskIds)
+            taskIds[packageName]?.forEach(::removeTask)
+        }
+        return runCatching { run("am", "force-stop", packageName).exitCode == 0 }.getOrDefault(false)
+    }
+
+    private fun removeTask(taskId: Int) {
+        // The same call the system's own Recents screen makes; the shell user is allowed to.
+        val (service, type) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            "activity_task" to "android.app.IActivityTaskManager"
+        } else {
+            "activity" to "android.app.IActivityManager"
+        }
+        val removed = runCatching {
+            val binder = Class.forName("android.os.ServiceManager")
+                .getMethod("getService", String::class.java).invoke(null, service)
+            val manager = Class.forName("$type\$Stub")
+                .getMethod("asInterface", IBinder::class.java).invoke(null, binder)
+            Class.forName(type).getMethod("removeTask", Int::class.javaPrimitiveType).invoke(manager, taskId)
+        }.isSuccess
+        // From Android 12 the shell command takes a task ID; before that it meant something else.
+        if (!removed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching { run("am", "stack", "remove", taskId.toString()) }
+        }
+    }
+
+    private class CommandResult(val exitCode: Int, val output: String)
+
+    private fun run(vararg command: String): CommandResult {
+        val process = ProcessBuilder(*command).redirectErrorStream(true).start()
+        return try {
+            val output = BufferedReader(InputStreamReader(process.inputStream)).use { it.readText() }
+            CommandResult(process.waitFor(), output)
         } finally {
-            runCatching { process?.destroy() }
+            runCatching { process.destroy() }
         }
     }
 
     companion object {
+        private val PACKAGE_NAME_REGEX = Regex("""[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*""")
+        private val TASK_ID_REGEX = Regex("""^Task(?:Record)?\{\S+\s+#(\d+)""")
         private val RECENT_HEADER_REGEX = Regex("""^\s*\*\s*Recent\s+#\d+:\s*(.+)$""")
         private val ACTIVITY_COMPONENT_REGEX = Regex("""(?:mActivityComponent|realActivity)=([A-Za-z0-9_.]+)/""")
         private val CMP_REGEX = Regex("""\bcmp=([A-Za-z0-9_.]+)/""")
@@ -56,9 +93,14 @@ class ShizukuRecentsUserService : IRecentsService.Stub {
          * Parses `dumpsys activity recents` output and returns package names in MRU order from the
          * live `Recent tasks:` section. Tasks swiped away or cleared from Android Recents no longer
          * appear in this section, and tasks marked `inRecents=false` or carrying
-         * `FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS` are ignored.
+         * `FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS` are ignored. When given, [taskIds] collects the
+         * listed task IDs of each package.
          */
-        internal fun parseRecentPackages(dump: String, maxCount: Int): List<String> {
+        internal fun parseRecentPackages(
+            dump: String,
+            maxCount: Int,
+            taskIds: MutableMap<String, MutableList<Int>>? = null,
+        ): List<String> {
             val result = LinkedHashSet<String>()
             val lines = dump.lineSequence().iterator()
 
@@ -74,6 +116,9 @@ class ShizukuRecentsUserService : IRecentsService.Stub {
                     val pkg = currentDetailPkg ?: extractPackageFromHeader(header)
                     if (!pkg.isNullOrEmpty()) {
                         result.add(pkg)
+                        TASK_ID_REGEX.find(header)?.groupValues?.get(1)?.toIntOrNull()?.let {
+                            taskIds?.getOrPut(pkg) { mutableListOf() }?.add(it)
+                        }
                     }
                 }
                 currentHeader = null

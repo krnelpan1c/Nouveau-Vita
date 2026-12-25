@@ -1,6 +1,7 @@
 package com.vitalauncher.app.model
 
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
@@ -24,6 +25,7 @@ import kotlinx.coroutines.withContext
 object AppRepository {
 
     internal const val ICON_SIZE_PX = 192
+    private const val CARD_ICON_SIZE_PX = 512
 
     suspend fun loadLaunchableApps(context: Context): List<AppInfo> = withContext(Dispatchers.IO) {
         val pm = context.packageManager
@@ -52,14 +54,17 @@ object AppRepository {
 
     /** Renders [drawable] into a pre-clipped anti-aliased circular [ImageBitmap] once on a worker
      * thread, eliminating per-bubble GPU stencil/path clip operations during 120 Hz scrolling. */
-    private fun toCircularImageBitmap(drawable: Drawable): ImageBitmap {
-        val src = drawable.toBitmap(ICON_SIZE_PX, ICON_SIZE_PX, Bitmap.Config.ARGB_8888)
-        return circularIcon(src).asImageBitmap()
+    private fun toCircularImageBitmap(drawable: Drawable, sizePx: Int = ICON_SIZE_PX): ImageBitmap {
+        val src = drawable.toBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        return circularIcon(src, sizePx = sizePx).asImageBitmap()
     }
 
     /** Scale both axes equally until the shorter edge fills the circle, then crop around center. */
-    internal fun circularIcon(src: Bitmap, orientation: Int = ExifInterface.ORIENTATION_NORMAL): Bitmap {
-        val sizePx = ICON_SIZE_PX
+    internal fun circularIcon(
+        src: Bitmap,
+        orientation: Int = ExifInterface.ORIENTATION_NORMAL,
+        sizePx: Int = ICON_SIZE_PX,
+    ): Bitmap {
         val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val radius = sizePx / 2f
@@ -145,6 +150,49 @@ object AppRepository {
         }
     }
 
+    /** Loads what [app]'s LiveArea card shows. A pinned shortcut's card has no shortcuts itself. */
+    suspend fun loadLiveArea(context: Context, app: AppInfo, maxShortcuts: Int): LiveAreaContent =
+        withContext(Dispatchers.IO) {
+            if (app.isShortcut) return@withContext LiveAreaContent(null, emptyList())
+            val icon = runCatching {
+                val component = ComponentName(app.packageName, app.activityClassName)
+                toCircularImageBitmap(context.packageManager.getActivityIcon(component), CARD_ICON_SIZE_PX)
+            }.getOrNull()
+            LiveAreaContent(icon, loadAppShortcuts(context, app, maxShortcuts))
+        }
+
+    /** The shortcuts [app] publishes for its long-press menu, in the order launchers list them.
+     * Android only reveals these to the default home app, so this is empty otherwise. */
+    private fun loadAppShortcuts(context: Context, app: AppInfo, max: Int): List<AppInfo> {
+        if (!hasShortcutHostPermission(context)) return emptyList()
+        return try {
+            val launcherApps = context.getSystemService(LauncherApps::class.java) ?: return emptyList()
+            val query = LauncherApps.ShortcutQuery()
+                .setActivity(ComponentName(app.packageName, app.activityClassName))
+                .setQueryFlags(
+                    LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC,
+                )
+            launcherApps.getShortcuts(query, Process.myUserHandle()).orEmpty()
+                .filter { it.isEnabled }
+                .distinctBy { it.id }
+                .sortedWith(compareBy({ !it.isDeclaredInManifest }, { it.rank }))
+                .take(max)
+                .mapNotNull { info ->
+                    val label = (info.shortLabel ?: info.longLabel)?.toString() ?: return@mapNotNull null
+                    val icon = runCatching { launcherApps.getShortcutIconDrawable(info, 0) }.getOrNull()
+                    AppInfo(
+                        packageName = app.packageName,
+                        activityClassName = "",
+                        label = label,
+                        icon = icon?.let { toCircularImageBitmap(it) } ?: app.icon,
+                        shortcutId = info.id,
+                    )
+                }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
     /** Releases a pinned shortcut so it no longer comes back after being removed from the grid. */
     fun unpinShortcut(context: Context, app: AppInfo) {
         val id = app.shortcutId ?: return
@@ -173,7 +221,7 @@ object AppRepository {
         }
         val intent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
-            component = android.content.ComponentName(app.packageName, app.activityClassName)
+            component = ComponentName(app.packageName, app.activityClassName)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
         return try {

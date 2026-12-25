@@ -21,6 +21,7 @@ import com.vitalauncher.app.model.CustomIconStore
 import com.vitalauncher.app.model.FolderInfo
 import com.vitalauncher.app.model.GridItem
 import com.vitalauncher.app.model.LauncherStateStore
+import com.vitalauncher.app.model.LiveAreaContent
 import com.vitalauncher.app.model.MAX_FOLDER_ITEMS
 import com.vitalauncher.app.model.NavDirection
 import com.vitalauncher.app.model.Page
@@ -29,6 +30,7 @@ import com.vitalauncher.app.model.ROW_SLOT_COUNTS
 import com.vitalauncher.app.model.SLOTS_PER_PAGE
 import com.vitalauncher.app.model.SlotLocation
 import com.vitalauncher.app.recents.ShizukuRecentsClient
+import com.vitalauncher.app.ui.components.LiveAreaGrid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -92,6 +94,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private var dropSeq = 0L
     private var dropSafetyJob: Job? = null
     private var recentsRefreshJob: Job? = null
+
+    /** Cards the user has opened but not started, which Android's own recents can't know about. */
+    private val unstartedCards = mutableSetOf<String>()
+
+    /** Packages whose card was closed while Android may still list them. The value turns true once
+     * the user has been away, when finding one on top means they opened it again elsewhere. */
+    private val closedPackages = mutableMapOf<String, Boolean>()
 
     // --- Customize ---
     var launchAnimationEnabled by mutableStateOf(LauncherStateStore.launchAnimationEnabled(application))
@@ -203,15 +212,54 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             return false
         }
         SoundManager.notifyAppLaunched()
+        unstartedCards.remove(app.key)
+        closedPackages.remove(app.packageName)
         recordRecentApp(app)
         return true
+    }
+
+    /** Launches one of the shortcut bubbles on [card], which counts as having started [card]. */
+    fun launchCardShortcut(card: AppInfo, shortcut: AppInfo) {
+        if (!AppRepository.launch(getApplication(), shortcut)) {
+            toast = "Can't open this shortcut"
+            return
+        }
+        SoundManager.notifyAppLaunched()
+        unstartedCards.remove(card.key)
+        closedPackages.remove(card.packageName)
+        recordRecentApp(card)
+    }
+
+    /** Adds [app]'s LiveArea card to the front of [recentApps] without starting the app. */
+    fun openCard(app: AppInfo) {
+        if (recentApps.none { it.key == app.key }) unstartedCards.add(app.key)
+        recordRecentApp(app)
+    }
+
+    /** Drops a peeled-away card and, if Shizuku access was granted, stops the app itself. */
+    fun closeCard(app: AppInfo) {
+        recentApps.removeAll { it.key == app.key }
+        // Nothing of ours to stop if the card was only ever looked at.
+        if (unstartedCards.remove(app.key)) return
+        closedPackages[app.packageName] = false
+        viewModelScope.launch {
+            ShizukuRecentsClient.closeApp(getApplication(), app.packageName)
+        }
+    }
+
+    suspend fun loadLiveArea(app: AppInfo): LiveAreaContent =
+        AppRepository.loadLiveArea(getApplication(), app, LiveAreaGrid.MAX_SHORTCUTS)
+
+    /** Another app may have been in front since the last call. */
+    fun onReturnedToLauncher() {
+        for (entry in closedPackages) entry.setValue(true)
     }
 
     private fun recordRecentApp(app: AppInfo) {
         recentApps.removeAll { it.key == app.key }
         recentApps.add(0, app)
         while (recentApps.size > MAX_RECENT_APPS) {
-            recentApps.removeAt(recentApps.lastIndex)
+            unstartedCards.remove(recentApps.removeAt(recentApps.lastIndex).key)
         }
     }
 
@@ -248,13 +296,26 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             ?: return false
         val ownPkg = getApplication<Application>().packageName
         val byPkg = appsByPackage
-        val resolved = livePackages
-            .asSequence()
-            .filter { it != ownPkg }
+        val top = livePackages.firstOrNull { it != ownPkg }
+        closedPackages.entries.removeAll { (pkg, wasAway) ->
+            pkg !in livePackages || (wasAway && pkg == top)
+        }
+        val live = livePackages.filter { it != ownPkg && it !in closedPackages }
+        // Android lists a pinned shortcut under its app, so keep showing the shortcut's own card.
+        val shortcutPackages = recentApps.filter { it.isShortcut }.mapTo(mutableSetOf()) { it.packageName }
+        val openKeys = recentApps.mapTo(mutableSetOf()) { it.key }
+        val resolved = live
             .mapNotNull { byPkg[it] }
+            .filter { it.packageName !in shortcutPackages || it.key in openKeys }
             .distinctBy { it.key }
-            .take(MAX_RECENT_APPS)
-            .toList()
+            .toMutableList()
+        recentApps.forEachIndexed { index, app ->
+            val keep = app.key in unstartedCards || (app.isShortcut && app.packageName in live)
+            if (keep && resolved.none { it.key == app.key }) {
+                resolved.add(index.coerceAtMost(resolved.size), app)
+            }
+        }
+        while (resolved.size > MAX_RECENT_APPS) resolved.removeAt(resolved.lastIndex)
         if (recentApps.size != resolved.size ||
             recentApps.indices.any { recentApps[it].key != resolved[it].key }
         ) {
@@ -704,12 +765,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
      * them to the next actual icon instead of stopping on empty space or treating a gap as a dead
      * end. While carrying something, though, that skipping is turned off: the whole point of
      * picking an item up is often to place it into a *specific* blank slot for a custom layout,
-     * so the cursor (and the item riding it) needs to be able to land on every cell freely. */
-    fun moveFocus(direction: NavDirection) {
+     * so the cursor (and the item riding it) needs to be able to land on every cell freely.
+     *
+     * Returns false when there was nowhere further to go sideways, so the caller can turn to the
+     * LiveArea cards beyond the right edge instead. */
+    fun moveFocus(direction: NavDirection): Boolean {
         finalizePendingDrop()
         val current = focusedSlot ?: run {
             focusedSlot = defaultFocusSlot()
-            return
+            return true
         }
         val skipBlanks = grabbed == null
 
@@ -727,7 +791,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 }
                 if (pos !in 0 until count) {
                     if (grabbed != null && current is SlotLocation.InFolder) tryEjectFromFolder()
-                    return
+                    return grabbed != null
                 }
                 focusedSlot = current.withSlotIndex(start + pos)
             }
@@ -780,6 +844,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         }
+        return true
     }
 
     /** The occupied slot in [row] closest to [fraction] (column position, 0f..1f, within a row),

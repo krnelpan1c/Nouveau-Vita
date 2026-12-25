@@ -19,7 +19,7 @@ import com.vitalauncher.app.audio.SoundManager
 import com.vitalauncher.app.model.GridItem
 import com.vitalauncher.app.model.Page
 import com.vitalauncher.app.model.SlotLocation
-import com.vitalauncher.app.ui.components.AppLaunchTransition
+import com.vitalauncher.app.ui.components.LiveAreaState
 import com.vitalauncher.app.ui.components.FolderBubble
 import com.vitalauncher.app.ui.components.GRID_BUBBLE_SIZE
 import com.vitalauncher.app.ui.components.LaunchableAppBubble
@@ -36,7 +36,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 @Composable
-fun HomeScreen(viewModel: LauncherViewModel, appLaunch: AppLaunchTransition, modifier: Modifier = Modifier) {
+fun HomeScreen(viewModel: LauncherViewModel, liveArea: LiveAreaState, modifier: Modifier = Modifier) {
     val pageCount = viewModel.pages.size
     val pagerState = rememberVitaPagerState(initialPage = 0, pageCount = pageCount)
 
@@ -107,7 +107,7 @@ fun HomeScreen(viewModel: LauncherViewModel, appLaunch: AppLaunchTransition, mod
                 page = page,
                 pageIndex = pageIndex,
                 viewModel = viewModel,
-                appLaunch = appLaunch,
+                liveArea = liveArea,
             )
         }
         HomePageIndicator(
@@ -125,7 +125,7 @@ private fun HomePageContent(
     page: Page,
     pageIndex: Int,
     viewModel: LauncherViewModel,
-    appLaunch: AppLaunchTransition,
+    liveArea: LiveAreaState,
 ) {
     val focusedSlotIndexProvider = remember(viewModel, pageIndex) {
         {
@@ -154,7 +154,7 @@ private fun HomePageContent(
                 LaunchableAppBubble(
                     app = app,
                     size = GRID_BUBBLE_SIZE,
-                    transition = appLaunch,
+                    liveArea = liveArea,
                     onLongClick = onLongClick,
                 )
             }

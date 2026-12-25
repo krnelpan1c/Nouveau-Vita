@@ -8,6 +8,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
@@ -51,13 +52,14 @@ import com.vitalauncher.app.model.FolderInfo
 import com.vitalauncher.app.model.GridItem
 import com.vitalauncher.app.model.NavDirection
 import com.vitalauncher.app.model.SlotLocation
-import com.vitalauncher.app.ui.components.AppLaunchTransition
 import com.vitalauncher.app.ui.components.FolderZoomLayer
-import com.vitalauncher.app.ui.components.LaunchBubbleOverlay
+import com.vitalauncher.app.ui.components.LiveAreaLayer
+import com.vitalauncher.app.ui.components.LiveAreaState
 import com.vitalauncher.app.ui.components.LocalCustomIcons
 import com.vitalauncher.app.ui.components.LocalShowMenuFocus
 import com.vitalauncher.app.ui.components.VitaStatusBar
 import com.vitalauncher.app.ui.components.isNavigationPress
+import com.vitalauncher.app.ui.components.liveAreaSwipe
 import com.vitalauncher.app.ui.components.rememberIconPicker
 import com.vitalauncher.app.ui.screens.EditModeScreen
 import com.vitalauncher.app.ui.screens.FolderScreen
@@ -73,10 +75,20 @@ private const val KEY_SYSTEM_WALLPAPER = "system_wallpaper"
 class MainActivity : ComponentActivity() {
 
     private val viewModel: LauncherViewModel by viewModels()
-    private val appLaunch = AppLaunchTransition(
-        animationEnabled = { viewModel.launchAnimationEnabled },
-        onLaunch = { viewModel.launchApp(it) },
-    )
+    private val liveArea by lazy {
+        LiveAreaState(
+            cards = viewModel.recentApps,
+            spinEnabled = { viewModel.launchAnimationEnabled },
+            onOpenCard = viewModel::openCard,
+            onCloseCard = viewModel::closeCard,
+            onLaunch = { card, shortcut ->
+                if (shortcut == null) viewModel.launchApp(card) else viewModel.launchCardShortcut(card, shortcut)
+            },
+        )
+    }
+
+    /** True from another app covering us until we're back in front. */
+    private var wasCovered = false
     private var earlySystemWallpaper = false
 
     private fun applyWallpaperFlag(enabled: Boolean) {
@@ -113,7 +125,7 @@ class MainActivity : ComponentActivity() {
                     LocalCustomIcons provides viewModel.customIcons,
                     LocalShowMenuFocus provides viewModel.showFocusRing,
                 ) {
-                    VitaLauncherRoot(viewModel, appLaunch, earlySystemWallpaper) { applyWallpaperFlag(it) }
+                    VitaLauncherRoot(viewModel, liveArea, earlySystemWallpaper) { applyWallpaperFlag(it) }
                 }
             }
         }
@@ -125,9 +137,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        appLaunch.reset()
-        // The Home key was pressed again while some other screen was showing: collapse back to home.
+        // Like the Vita's PS button: leaving an app lands on its card, and pressing Home again (or
+        // from any other screen of ours) collapses back to the home screen.
+        if (wasCovered && liveArea.isOnCard) return
         viewModel.resetToHome()
+        liveArea.goHome()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        wasCovered = true
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -140,7 +159,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        appLaunch.reset()
+        wasCovered = false
+        viewModel.onReturnedToLauncher()
+        liveArea.onResume()
         PerformanceBooster.boostForResume()
         // Fires on cold start too, but the "returned home" chime only actually plays if an app
         // launch armed it — see SoundManager.notifyAppLaunched.
@@ -155,8 +176,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
-        // Cancel a pending tap on interruption, but keep the last frame during the app switch.
-        if (appLaunch.active?.handedOff == false) appLaunch.reset()
+        liveArea.finishAnimations()
         viewModel.cancelPendingRecentsRefresh()
         // A launcher is "backgrounded" every time any other app opens, so this is the reliable
         // point to flush layout/wallpaper changes to disk before the process might be killed —
@@ -167,6 +187,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        liveArea.dispose()
         PerformanceBooster.close()
         // A wallpaper change recreates the activity (Android 12+ regenerates the system colors), as
         // do dark mode, font size, etc. Keep the audio loaded for the replacement instance.
@@ -192,23 +213,35 @@ class MainActivity : ComponentActivity() {
     private var navDirectionHeld: NavDirection? = null
     private var navHeldSinceMs = 0L
     private var navLastFiredMs = 0L
+    private var peelKeyHeld = false
     private val menuOpen: Boolean
         get() = viewModel.wallpaperPickerOpen || viewModel.contextMenuFor != null
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (appLaunch.active != null) {
-            if (event.keyCode == KeyEvent.KEYCODE_BUTTON_B && event.action == KeyEvent.ACTION_DOWN) {
-                appLaunch.reset()
-                return true
-            }
-            if (isConfirmKeyCode(event.keyCode) || directionForKeyCode(event.keyCode) != null) return true
-            return super.dispatchKeyEvent(event)
-        }
         if (event.isNavigationPress()) viewModel.onButtonInteraction()
+        // Always hear Circle/B come back up, whatever has happened since it went down.
+        if (event.keyCode == KeyEvent.KEYCODE_BUTTON_B && event.action == KeyEvent.ACTION_UP && peelKeyHeld) {
+            peelKeyHeld = false
+            liveArea.releaseHeldPeel()
+            return true
+        }
         directionForKeyCode(event.keyCode)?.let { direction ->
             when (event.action) {
                 KeyEvent.ACTION_DOWN -> tryNavigate(direction)
                 KeyEvent.ACTION_UP -> if (navDirectionHeld == direction) navDirectionHeld = null
+            }
+            return true
+        }
+        if (liveArea.busy || liveArea.isOnCard) {
+            val pressed = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+            when {
+                isConfirmKeyCode(event.keyCode) -> if (pressed) liveArea.confirm()
+                event.keyCode == KeyEvent.KEYCODE_BUTTON_B -> if (pressed) {
+                    peelKeyHeld = true
+                    liveArea.holdPeel()
+                }
+                event.keyCode == KeyEvent.KEYCODE_BUTTON_X || event.keyCode == KeyEvent.KEYCODE_BUTTON_Y -> {}
+                else -> return super.dispatchKeyEvent(event)
             }
             return true
         }
@@ -225,7 +258,7 @@ class MainActivity : ComponentActivity() {
             return super.dispatchKeyEvent(event)
         }
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && isConfirmKeyCode(event.keyCode)) {
-            viewModel.confirmFocused(appLaunch::start)
+            viewModel.confirmFocused(liveArea::open)
             return true
         }
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && event.keyCode == KeyEvent.KEYCODE_BUTTON_Y) {
@@ -245,7 +278,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (event.source and android.view.InputDevice.SOURCE_JOYSTICK == android.view.InputDevice.SOURCE_JOYSTICK) {
-            if (appLaunch.active != null) return true
             val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
             val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
             val stickX = event.getAxisValue(MotionEvent.AXIS_X)
@@ -295,8 +327,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun navigate(direction: NavDirection) {
+        if (liveArea.busy || liveArea.isOnCard) {
+            liveArea.navigate(direction)
+            return
+        }
         if (!menuOpen) {
-            viewModel.moveFocus(direction)
+            val moved = viewModel.moveFocus(direction)
+            if (!moved && direction == NavDirection.RIGHT && !viewModel.isEditMode) liveArea.showFirstCard()
             return
         }
         // Send both stick and D-pad steps to the focused Compose row, bypassing grid dispatch.
@@ -358,18 +395,20 @@ private data class EditContainer(
 )
 
 /**
- * The whole app is four stacked layers, back to front:
+ * The whole app is five stacked layers, back to front:
  *  1. A static sky background that never itself moves, scales, or animates.
  *  2. The home icon grid (and, above it, the edit-mode overview), the only layer that scales
  *     when entering/exiting edit mode.
  *  3. Folder content, its own independent layer (no shared instance with the background/status
  *     bar) fronted by a single giant bubble that grows from the tapped icon.
- *  4. The status bar, always on top and never affected by anything happening beneath it.
+ *  4. LiveArea cards, one screen each to the right of everything above. Moving between them and
+ *     home slides layers 2 and 3 aside.
+ *  5. The status bar, always on top and never affected by anything happening beneath it.
  */
 @Composable
 private fun VitaLauncherRoot(
     viewModel: LauncherViewModel,
-    appLaunch: AppLaunchTransition,
+    liveArea: LiveAreaState,
     earlySystemWallpaper: Boolean,
     onWallpaperModeChanged: (Boolean) -> Unit,
 ) {
@@ -409,7 +448,7 @@ private fun VitaLauncherRoot(
                     var anyPressedLast = false
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                        if (appLaunch.active != null) {
+                        if (liveArea.busy) {
                             event.changes.forEach { it.consume() }
                             continue
                         }
@@ -426,7 +465,8 @@ private fun VitaLauncherRoot(
                         anyPressedLast = anyPressed
                     }
                 }
-            },
+            }
+            .liveAreaSwipe(liveArea) { !viewModel.isEditMode && !viewModel.wallpaperPickerOpen },
     ) {
         // Layer 1: static background — a solid gradient theme, or transparent so the system
         // wallpaper (drawn behind our window via FLAG_SHOW_WALLPAPER) shows through instead.
@@ -441,17 +481,17 @@ private fun VitaLauncherRoot(
             },
         )
 
-        // Recents is also available over folders, edit mode, and Customize.
-        val slideOut = Modifier.graphicsLayer { translationX = -size.width * appLaunch.gridExit }
+        // A card can also be opened from inside a folder, which then slides away with the rest.
+        val slideOut = Modifier.graphicsLayer { translationX = -size.width * liveArea.homeShift }
 
         // Layer 2: home icon grid + edit-mode overview.
-        HomeScreen(viewModel, appLaunch, modifier = Modifier.graphicsLayer {
+        HomeScreen(viewModel, liveArea, modifier = Modifier.graphicsLayer {
             // Read in the draw phase so the zoom/fade animation doesn't recompose the whole home
             // grid on every frame.
             scaleX = homeScale
             scaleY = homeScale
             alpha = homeAlpha
-            translationX = -size.width * appLaunch.gridExit
+            translationX = -size.width * liveArea.homeShift
         })
 
         AnimatedVisibility(
@@ -489,7 +529,7 @@ private fun VitaLauncherRoot(
                     animationSpec = tween(200),
                     label = "folderFade",
                 )
-                FolderScreen(viewModel, folder, appLaunch, modifier = Modifier.graphicsLayer { alpha = folderAlpha })
+                FolderScreen(viewModel, folder, liveArea, modifier = Modifier.graphicsLayer { alpha = folderAlpha })
 
                 AnimatedVisibility(
                     visible = viewModel.isEditMode,
@@ -519,7 +559,18 @@ private fun VitaLauncherRoot(
             WallpaperPickerScreen(viewModel = viewModel)
         }
 
-        // Layer 3.7: brief toast messages (e.g. "That page is full") — was previously tracked in
+        // Layer 4: LiveArea cards.
+        LiveAreaLayer(
+            state = liveArea,
+            cards = viewModel.recentApps,
+            showHomeArrow = !viewModel.isEditMode && !viewModel.wallpaperPickerOpen,
+            showCursor = viewModel.showFocusRing,
+            loadContent = viewModel::loadLiveArea,
+        )
+        // FolderScreen steps aside for this while a card opened from it is showing.
+        BackHandler(enabled = liveArea.isOnCard || liveArea.busy) { liveArea.goHome() }
+
+        // Layer 4.5: brief toast messages (e.g. "That page is full") — was previously tracked in
         // the ViewModel but never actually rendered anywhere, so warnings like a full page or a
         // full folder failed silently with no feedback at all.
         val toastMessage = viewModel.toast
@@ -547,16 +598,21 @@ private fun VitaLauncherRoot(
             }
         }
 
-        LaunchBubbleOverlay(appLaunch)
-
-        // Layer 4: status bar, fixed on top, always present, never scaled or animated.
+        // Layer 5: status bar, fixed on top, always present, never scaled or animated.
         VitaStatusBar(
             recentApps = viewModel.recentApps,
+            currentKey = if (liveArea.isOnCard) liveArea.currentKey else null,
             onHomeClick = {
                 SoundManager.playItemTap()
                 viewModel.resetToHome()
+                liveArea.goHome()
             },
-            onRecentAppClick = appLaunch::startRecent,
+            onRecentAppClick = { app ->
+                // Edit mode and Customize would otherwise still be waiting back on the home page.
+                if (viewModel.isEditMode) viewModel.exitEditMode()
+                viewModel.closeWallpaperPicker()
+                liveArea.showCard(app)
+            },
         )
     }
 }

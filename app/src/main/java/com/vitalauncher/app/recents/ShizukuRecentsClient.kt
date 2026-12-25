@@ -101,6 +101,19 @@ object ShizukuRecentsClient {
             }
         }
 
+    /** Removes [packageName] from Android's recents and stops its processes. Returns false when
+     * Shizuku is unavailable or hasn't been authorized. */
+    suspend fun closeApp(context: Context, packageName: String): Boolean = withContext(Dispatchers.IO) {
+        if (!isAuthorized()) return@withContext false
+        val svc = getOrBindService(context.applicationContext) ?: return@withContext false
+        try {
+            svc.closeApp(packageName)
+        } catch (_: Throwable) {
+            clearService()
+            false
+        }
+    }
+
     private suspend fun getOrBindService(appContext: Context): IRecentsService? {
         service?.let { existing ->
             if (runCatching { existing.asBinder().pingBinder() }.getOrDefault(false)) {
@@ -132,7 +145,7 @@ object ShizukuRecentsClient {
                     .daemon(false)
                     .processNameSuffix("recents")
                     .debuggable(false)
-                    .version(2)
+                    .version(3)
                 boundArgs = args
                 Shizuku.bindUserService(args, connection)
             } catch (_: Throwable) {
