@@ -1,6 +1,7 @@
 package com.vitalauncher.app.ui.components
 
 import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.net.Uri
 import android.view.KeyEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -19,6 +20,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,16 +33,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.vitalauncher.app.LauncherViewModel
 import com.vitalauncher.app.audio.SoundManager
+import com.vitalauncher.app.model.ArtworkKind
 import com.vitalauncher.app.ui.theme.VitaColors
+
+private val MENU_WIDTH = 180.dp
+private const val API_KEY_PAGE = "https://www.steamgriddb.com/profile/preferences/api"
 
 @Composable
 fun BubbleContextMenu(
@@ -71,6 +86,7 @@ fun BubbleContextMenu(
 internal fun rememberImageMenus(viewModel: LauncherViewModel): (String) -> Unit {
     var iconKey by rememberSaveable { mutableStateOf<String?>(null) }
     var cardKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var artworkKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingIsCard by rememberSaveable { mutableStateOf(false) }
     val onResult: (Uri?) -> Unit = { uri ->
@@ -121,7 +137,41 @@ internal fun rememberImageMenus(viewModel: LauncherViewModel): (String) -> Unit 
         )
     }
     cardKey?.let { key ->
-        MenuDialog(viewModel, rows = sources(key, isCard = true), onClose = { cardKey = null })
+        MenuDialog(
+            viewModel,
+            rows = sources(key, isCard = true) + ("SteamGridDB" to { artworkKey = key }),
+            onClose = { cardKey = null },
+        )
+    }
+    artworkKey?.let { key ->
+        MenuDialog(
+            viewModel,
+            rows = listOf(
+                "Hero Image" to { viewModel.findCardArtwork(key, ArtworkKind.HERO) },
+                "Header Image" to { viewModel.findCardArtwork(key, ArtworkKind.HEADER) },
+                "API Key" to viewModel::editArtworkApiKey,
+            ),
+            onClose = { artworkKey = null },
+        )
+    }
+    val waiting = viewModel.artworkNeedingKey
+    if (viewModel.editingArtworkApiKey || waiting != null) {
+        ApiKeyDialog(
+            viewModel,
+            // It would have been tried already if there was one.
+            message = if (waiting != null && viewModel.artworkApiKey.isNotEmpty()) {
+                "SteamGridDB didn't accept this API key. Check it, or get a new one."
+            } else if (waiting != null) {
+                "Steam has no official artwork for this. To search SteamGridDB instead, enter your free API key."
+            } else {
+                "Used to find community artwork when Steam has none."
+            },
+            onSave = { apiKey ->
+                viewModel.saveArtworkApiKey(apiKey)
+                if (waiting != null && apiKey.isNotBlank()) viewModel.findCardArtwork(waiting.first, waiting.second)
+            },
+            onClose = viewModel::closeArtworkApiKey,
+        )
     }
     return remember { { key: String -> iconKey = key } }
 }
@@ -135,13 +185,95 @@ private fun MenuDialog(
     onSelect: () -> Unit = {},
     onClose: () -> Unit,
 ) {
+    MenuWindow(viewModel, rows.size, onClose = onClose) { focus ->
+        rows.forEachIndexed { index, (text, action) ->
+            if (index > 0) MenuDivider()
+            focus.MenuRow(index, text) {
+                SoundManager.playItemTap()
+                onClose()
+                onSelect()
+                action()
+            }
+        }
+    }
+}
+
+/** Asks for the user's SteamGridDB key. Saving it empty removes it. */
+@Composable
+private fun ApiKeyDialog(
+    viewModel: LauncherViewModel,
+    message: String,
+    onSave: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    var apiKey by rememberSaveable { mutableStateOf(viewModel.artworkApiKey) }
+    val context = LocalContext.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    fun save() {
+        SoundManager.playItemTap()
+        onClose()
+        onSave(apiKey)
+    }
+    MenuWindow(viewModel, rowCount = 3, width = 340.dp, onClose = onClose) { focus ->
+        Text(
+            text = message,
+            color = Color.White.copy(alpha = 0.75f),
+            fontSize = 13.sp,
+            modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 4.dp),
+        )
+        BasicTextField(
+            value = apiKey,
+            onValueChange = { apiKey = it },
+            singleLine = true,
+            textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
+            cursorBrush = SolidColor(Color.White),
+            keyboardOptions = KeyboardOptions(
+                autoCorrect = false,
+                keyboardType = KeyboardType.Password,
+                imeAction = ImeAction.Done,
+            ),
+            keyboardActions = KeyboardActions(onDone = { save() }),
+            modifier = focus.measureRow(0)
+                .fillMaxWidth()
+                .then(focus.item(0, onClick = { keyboard?.show() }))
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            decorationBox = { field ->
+                Box {
+                    if (apiKey.isEmpty()) Text("SteamGridDB API key", color = Color.White.copy(alpha = 0.45f), fontSize = 15.sp)
+                    field()
+                }
+            },
+        )
+        MenuDivider()
+        focus.MenuRow(1, "Save", onClick = ::save)
+        MenuDivider()
+        focus.MenuRow(2, "Get a Key") {
+            SoundManager.playItemTap()
+            try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(API_KEY_PAGE)))
+            } catch (_: ActivityNotFoundException) {
+                viewModel.showBrowserUnavailable()
+            }
+        }
+    }
+}
+
+/** The window behind every menu in the middle of the screen. */
+@Composable
+private fun MenuWindow(
+    viewModel: LauncherViewModel,
+    rowCount: Int,
+    width: Dp = MENU_WIDTH,
+    onClose: () -> Unit,
+    content: @Composable (MenuFocus) -> Unit,
+) {
     Dialog(onDismissRequest = {
         // Outside taps bypass both the activity and the dialog content.
         viewModel.onTouchInteraction()
         onClose()
     }) {
         // Dialog has its own window, so its input bypasses MainActivity.
-        val focus = rememberMenuFocus(rows.size)
+        val focus = rememberMenuFocus(rowCount)
         Column(
             Modifier
                 .pointerInput(viewModel) {
@@ -159,24 +291,16 @@ private fun MenuDialog(
                     if (event.action == KeyEvent.ACTION_DOWN) onClose()
                     true
                 }
-                .menuPanel(focus),
+                .menuPanel(focus, width),
         ) {
-            rows.forEachIndexed { index, (text, action) ->
-                if (index > 0) MenuDivider()
-                focus.MenuRow(index, text) {
-                    SoundManager.playItemTap()
-                    onClose()
-                    onSelect()
-                    action()
-                }
-            }
+            content(focus)
         }
     }
 }
 
 @Composable
-private fun Modifier.menuPanel(focus: MenuFocus): Modifier = this
-    .width(180.dp)
+private fun Modifier.menuPanel(focus: MenuFocus, width: Dp = MENU_WIDTH): Modifier = this
+    .width(width)
     .background(VitaColors.ContextMenuBg, RoundedCornerShape(10.dp))
     // Outside the clip, so the cursor can be seen closing in.
     .then(focus.cursor())
@@ -209,7 +333,7 @@ private fun MenuDivider() {
     Box(
         modifier = Modifier
             .padding(horizontal = 12.dp)
-            .width(156.dp)
+            .fillMaxWidth()
             .height(1.dp)
             .background(Color.White.copy(alpha = 0.15f)),
     )

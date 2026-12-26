@@ -19,6 +19,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -673,21 +675,28 @@ private fun VitaLauncherRoot(
             }
         }
 
-        // Layer 5: status bar, fixed on top, always present, never scaled or animated.
-        VitaStatusBar(
-            recentApps = viewModel.recentApps,
-            currentKey = if (liveArea.isOnCard) liveArea.currentKey else null,
-            onHomeClick = {
-                SoundManager.playItemTap()
-                viewModel.resetToHome()
-                liveArea.goHome()
-            },
-            onRecentAppClick = { app ->
-                // Edit mode and Customize would otherwise still be waiting back on the home page.
-                if (viewModel.isEditMode) viewModel.exitEditMode()
-                viewModel.closeWallpaperPicker()
-                liveArea.showCard(app)
-            },
-        )
+        // Layer 5: status bar, fixed on top. Edit mode uses the whole screen for its pages, but
+        // Customize, which opens over it, is laid out below the bar.
+        AnimatedVisibility(
+            visible = !viewModel.isEditMode || viewModel.wallpaperPickerOpen,
+            enter = slideInVertically(tween(200)) { -it },
+            exit = slideOutVertically(tween(200)) { -it },
+        ) {
+            VitaStatusBar(
+                recentApps = viewModel.recentApps,
+                currentKey = if (liveArea.isOnCard) liveArea.currentKey else null,
+                onHomeClick = {
+                    SoundManager.playItemTap()
+                    viewModel.resetToHome()
+                    liveArea.goHome()
+                },
+                onRecentAppClick = { app ->
+                    // Edit mode and Customize would otherwise still be waiting back on the home page.
+                    if (viewModel.isEditMode) viewModel.exitEditMode()
+                    viewModel.closeWallpaperPicker()
+                    liveArea.showCard(app)
+                },
+            )
+        }
     }
 }

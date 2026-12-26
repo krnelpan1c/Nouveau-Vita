@@ -9,13 +9,14 @@ A PS Vita style launcher for Android devices/handhelds featuring music and sound
 - folders that hold up to 10 apps and zoom open from their bubble
 - newly installed apps are added automatically, and uninstalled ones are removed
 - shortcuts that other apps add to the home screen, such as websites from a browser*
-- Vita-style status bar with clock, battery and recent apps
+- Vita-style status bar with clock, battery and recent apps, hidden in edit mode
 
 ### LiveArea cards
 - tapping a bubble spins it open into a card with a Start button and up to 5 of the app's own shortcuts*
 - each card is colored to match its app's icon
 - tabs at the top of a card open its menu, the app's Android info page, and its page in the store it was installed from
 - use any image from your gallery or files as a card's background, from the card's menu
+- or have the menu's SteamGridDB option find a hero or header image by the app's name: official Steam artwork if there is any, otherwise the top-rated upload on SteamGridDB, which needs your own free [API key](https://www.steamgriddb.com/profile/preferences/api), set there or in Customize > Artwork. This is the only feature that goes online, and only when you choose it
 - swipe left and right between the home screen and your open cards
 - peel a card from its top right corner, or hold Circle/B, to close it
 - leaving an app with the Home button brings you back to its card; press Home again for the home screen
@@ -65,7 +66,7 @@ In edit mode:
 | Pick up or drop an icon | Hold and drag, or tap it and then tap where it should go | X |
 | Move an icon to another page | Drag it past the top or bottom of the screen | Carry it past the top or bottom row |
 | Open an icon's menu | Tap its "..." badge | Y |
-| Open Customize (backgrounds, music, volume, animation, button icons) | Tap the wallpaper button in the bottom right of a page | Touch only |
+| Open Customize (backgrounds, music, volume, button icons, artwork, animation) | Tap the wallpaper button in the bottom right of a page | Touch only |
 | Add or remove a page | Tap + where the new page should go, or the trash can on an empty page | Touch only |
 
 To rename a folder, open it outside edit mode and tap its name.

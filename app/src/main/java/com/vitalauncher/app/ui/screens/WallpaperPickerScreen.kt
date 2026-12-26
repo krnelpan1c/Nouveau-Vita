@@ -44,9 +44,11 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Wallpaper
@@ -106,6 +108,7 @@ private enum class CustomizePage(val depth: Int, val title: String) {
     MUSIC(1, "Music"),
     AUDIO_MIX(1, "Audio Mix"),
     BUTTON_GLYPHS(1, "Button Icons"),
+    ARTWORK(1, "Artwork"),
 }
 
 /**
@@ -130,7 +133,7 @@ fun WallpaperPickerScreen(viewModel: LauncherViewModel, modifier: Modifier = Mod
 
     BackHandler(enabled = viewModel.wallpaperPickerOpen) { goBack() }
     // Keep the invoking row and scroll position across submenu visits, even after its page leaves composition.
-    val rootFocus = rememberMenuFocus(5, viewModel.wallpaperPickerOpen && page == CustomizePage.ROOT)
+    val rootFocus = rememberMenuFocus(6, viewModel.wallpaperPickerOpen && page == CustomizePage.ROOT)
     val rootScroll = rememberScrollState()
 
     val blockTouchesInteractionSource = remember { MutableInteractionSource() }
@@ -194,17 +197,21 @@ fun WallpaperPickerScreen(viewModel: LauncherViewModel, modifier: Modifier = Mod
                         rootFocus.SettingsRow(2, Icons.Filled.VolumeUp, "Audio Mix", showArrow = true) {
                             page = CustomizePage.AUDIO_MIX
                         }
+                        rootFocus.SettingsRow(3, Icons.Filled.SportsEsports, "Button Icons", showArrow = true) {
+                            page = CustomizePage.BUTTON_GLYPHS
+                        }
+                        rootFocus.SettingsRow(4, Icons.Filled.PhotoLibrary, "Artwork", showArrow = true) {
+                            page = CustomizePage.ARTWORK
+                        }
+                        // Options without a page of their own go below the ones that have one.
                         rootFocus.SettingsRow(
-                            index = 3,
+                            index = 5,
                             icon = Icons.Filled.Animation,
                             label = "Launch Animation",
                             showCheckbox = true,
                             checked = viewModel.launchAnimationEnabled,
                             onClick = viewModel::toggleLaunchAnimation,
                         )
-                        rootFocus.SettingsRow(4, Icons.Filled.SportsEsports, "Button Icons", showArrow = true) {
-                            page = CustomizePage.BUTTON_GLYPHS
-                        }
                     }
 
                     CustomizePage.BACKGROUND -> BackgroundList(
@@ -224,6 +231,7 @@ fun WallpaperPickerScreen(viewModel: LauncherViewModel, modifier: Modifier = Mod
                     CustomizePage.MUSIC -> MusicList(active)
                     CustomizePage.AUDIO_MIX -> AudioMixList(active)
                     CustomizePage.BUTTON_GLYPHS -> ButtonGlyphList(viewModel, active)
+                    CustomizePage.ARTWORK -> ArtworkList(viewModel, active)
                 }
             }
         }
@@ -417,6 +425,22 @@ private fun ButtonGlyphList(viewModel: LauncherViewModel, active: Boolean) {
                 onClick = { viewModel.selectButtonGlyphs(glyphs) },
             )
         }
+    }
+}
+
+@Composable
+private fun ArtworkList(viewModel: LauncherViewModel, active: Boolean) {
+    val focus = rememberMenuFocus(1, active)
+    ListColumn(focus) {
+        focus.SettingsRow(
+            index = 0,
+            icon = Icons.Filled.Key,
+            label = "SteamGridDB API Key",
+            showArrow = true,
+            // A check mark shows that a key is saved.
+            checked = viewModel.artworkApiKey.isNotEmpty(),
+            onClick = viewModel::editArtworkApiKey,
+        )
     }
 }
 

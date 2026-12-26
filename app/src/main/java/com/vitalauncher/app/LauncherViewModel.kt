@@ -17,6 +17,9 @@ import androidx.lifecycle.viewModelScope
 import com.vitalauncher.app.audio.SoundManager
 import com.vitalauncher.app.model.AppInfo
 import com.vitalauncher.app.model.AppRepository
+import com.vitalauncher.app.model.ArtworkFinder
+import com.vitalauncher.app.model.ArtworkKind
+import com.vitalauncher.app.model.ArtworkResult
 import com.vitalauncher.app.model.BackgroundMode
 import com.vitalauncher.app.model.ButtonGlyphs
 import com.vitalauncher.app.model.CustomImageStore
@@ -76,6 +79,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val loadedCardImages = mutableStateMapOf<String, ImageBitmap>()
     private var openCardKeys: Set<String> = emptySet()
     val cardImages: Map<String, ImageBitmap> get() = loadedCardImages
+
+    internal var artworkFinder = ArtworkFinder(application)
+    private val artworkJobs = mutableMapOf<String, Job>()
+
+    /** The user's SteamGridDB key, or empty if there is none. */
+    var artworkApiKey by mutableStateOf(artworkFinder.apiKey)
+        private set
+
+    /** Whether the user asked to see or change [artworkApiKey]. */
+    var editingArtworkApiKey by mutableStateOf(false)
+        private set
+
+    /** The card and artwork that couldn't be found without a working SteamGridDB key. */
+    var artworkNeedingKey by mutableStateOf<Pair<String, ArtworkKind>?>(null)
+        private set
 
     /** The card whose menu is open. */
     var cardMenuKey by mutableStateOf<String?>(null)
@@ -259,18 +277,70 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setCardImage(key: String, uri: Uri?) {
-        viewModelScope.launch {
-            cardImageLock.withLock {
-                try {
-                    val image = cardImageStore.update(key, uri)
-                    if (image == null || key !in openCardKeys) loadedCardImages.remove(key) else loadedCardImages[key] = image
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    toast = "Couldn't update card image"
+        // A slow download mustn't replace what was chosen after it.
+        artworkJobs.remove(key)?.cancel()
+        viewModelScope.launch { updateCardImage(key, uri) }
+    }
+
+    /** Returns whether it worked, after telling the user if it didn't. */
+    private suspend fun updateCardImage(key: String, uri: Uri?): Boolean = cardImageLock.withLock {
+        try {
+            val image = cardImageStore.update(key, uri)
+            if (image == null || key !in openCardKeys) loadedCardImages.remove(key) else loadedCardImages[key] = image
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            toast = "Couldn't update card image"
+            false
+        }
+    }
+
+    /** Looks up artwork for the game on the card [key] and makes it the card's image. */
+    fun findCardArtwork(key: String, kind: ArtworkKind) {
+        val title = (appsByKey[key] ?: recentApps.find { it.key == key })?.label ?: return
+        artworkJobs.remove(key)?.cancel()
+        toast = "Looking for artwork…"
+        artworkJobs[key] = viewModelScope.launch {
+            try {
+                when (val result = artworkFinder.find(title, kind)) {
+                    is ArtworkResult.Found -> try {
+                        if (updateCardImage(key, Uri.fromFile(result.file))) {
+                            toast = "${if (result.official) "Official Steam" else "SteamGridDB"} artwork: ${result.game}"
+                        }
+                    } finally {
+                        result.file.delete()
+                    }
+                    ArtworkResult.NotFound -> toast = "No ${kind.label.lowercase()} image found for $title"
+                    is ArtworkResult.NeedsKey -> {
+                        toast = if (result.rejected) "SteamGridDB didn't accept the API key" else "No official artwork found"
+                        artworkNeedingKey = key to kind
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                toast = "Couldn't download artwork"
             }
         }
+    }
+
+    fun editArtworkApiKey() {
+        editingArtworkApiKey = true
+    }
+
+    fun saveArtworkApiKey(value: String) {
+        artworkFinder.apiKey = value
+        artworkApiKey = artworkFinder.apiKey
+    }
+
+    fun closeArtworkApiKey() {
+        editingArtworkApiKey = false
+        artworkNeedingKey = null
+    }
+
+    fun showBrowserUnavailable() {
+        toast = "Can't open the website"
     }
 
     /** Loads the images of the cards in [keys] and lets go of all others. */
