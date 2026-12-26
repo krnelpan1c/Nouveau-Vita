@@ -243,10 +243,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         recordRecentApp(app)
     }
 
-    /** Drops a peeled-away card and, if Shizuku access was granted, stops the app itself. */
+    /** Drops a peeled-away card and, if Shizuku access was granted, swipes the app out of Android's
+     * recents too. */
     fun closeCard(app: AppInfo) {
         recentApps.removeAll { it.key == app.key }
-        // Nothing of ours to stop if the card was only ever looked at.
+        // Nothing to clear from recents if the card was only ever looked at.
         if (unstartedCards.remove(app.key)) return
         closedPackages[app.packageName] = false
         viewModelScope.launch {
@@ -275,8 +276,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
      * [recentApps] with Android's live Recents stack so cleared apps disappear from the status bar.
      * Silently keeps the launcher-tracked MRU list when Shizuku is unavailable or unauthorized.
      *
-     * When [followUp] is true (returning to Home or regaining window focus), performs two short
-     * follow-up polls to catch Android Quickstep's asynchronous `removeTask()` IPC, which often
+     * When [followUp] is true (returning to Home or regaining window focus), checks again shortly
+     * afterwards to catch Android Quickstep's asynchronous `removeTask()` IPC, which often
      * finishes 200–800 ms *after* `MainActivity.onResume()` fires when the last recent app is
      * swiped away or "Clear All" is tapped.
      */
@@ -285,12 +286,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         recentsRefreshJob?.cancel()
         recentsRefreshJob = viewModelScope.launch {
             // Resuming and regaining focus both ask for this, moments apart. Only query once.
-            if (followUp) delay(100)
-            if (!syncRecentAppsOnce()) return@launch
-            if (!followUp) return@launch
-            delay(350)
-            if (!syncRecentAppsOnce()) return@launch
-            delay(600)
+            if (followUp) delay(250)
+            if (!syncRecentAppsOnce() || !followUp) return@launch
+            delay(800)
             syncRecentAppsOnce()
         }
     }

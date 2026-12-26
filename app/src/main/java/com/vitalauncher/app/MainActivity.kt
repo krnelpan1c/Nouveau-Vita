@@ -183,6 +183,7 @@ class MainActivity : ComponentActivity() {
         super.onPause()
         setStickDirection(null)
         liveArea.finishAnimations()
+        PerformanceBooster.onPause()
         viewModel.cancelPendingRecentsRefresh()
         // A launcher is "backgrounded" every time any other app opens, so this is the reliable
         // point to flush layout/wallpaper changes to disk before the process might be killed —

@@ -5,8 +5,11 @@ import android.content.Context
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.IBinder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
@@ -30,6 +33,7 @@ object ShizukuRecentsClient {
     private var listenersRegistered = false
 
     private val lock = Any()
+    private val queryLock = Mutex()
     private var boundArgs: Shizuku.UserServiceArgs? = null
 
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
@@ -94,15 +98,18 @@ object ShizukuRecentsClient {
             if (!isAuthorized()) return@withContext null
             val svc = getOrBindService(context.applicationContext) ?: return@withContext null
             try {
-                svc.getRecentPackages(maxCount)?.toList()
+                // Cancelling a caller can't stop a query that's under way, so don't start another on top.
+                queryLock.withLock { svc.getRecentPackages(maxCount)?.toList() }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Throwable) {
                 clearService()
                 null
             }
         }
 
-    /** Removes [packageName] from Android's recents and stops its processes. Returns false when
-     * Shizuku is unavailable or hasn't been authorized. */
+    /** Removes [packageName] from Android's recents, like swiping it away there. Returns false when it
+     * wasn't there, or when Shizuku is unavailable or hasn't been authorized. */
     suspend fun closeApp(context: Context, packageName: String): Boolean = withContext(Dispatchers.IO) {
         if (!isAuthorized()) return@withContext false
         val svc = getOrBindService(context.applicationContext) ?: return@withContext false
@@ -145,7 +152,7 @@ object ShizukuRecentsClient {
                     .daemon(false)
                     .processNameSuffix("recents")
                     .debuggable(false)
-                    .version(4)
+                    .version(5)
                 boundArgs = args
                 Shizuku.bindUserService(args, connection)
             } catch (_: Throwable) {

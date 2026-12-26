@@ -4,6 +4,9 @@ import android.content.Context
 import android.os.Build
 import android.os.PerformanceHintManager
 import android.os.Process
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -32,6 +35,9 @@ object PerformanceBooster {
     private val hintExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "VitaAdpfHint").apply { isDaemon = true }
     }
+
+    /** Animations freeze part-way when the launcher is hidden, so they can't tell us to stop. */
+    private var inForeground by mutableStateOf(false)
 
     @Volatile
     private var hintSession: PerformanceHintManager.Session? = null
@@ -74,11 +80,16 @@ object PerformanceBooster {
 
     /** Signals active frame work as the launcher resumes from a backgrounded state. */
     fun boostForResume() {
+        inForeground = true
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val session = hintSession ?: return
         hintExecutor.execute {
             runCatching { session.reportActualWorkDuration(RESUME_REPORT_DURATION_NS) }
         }
+    }
+
+    fun onPause() {
+        inForeground = false
     }
 
     /** Signals ongoing 120 Hz scroll work while a pager gesture/fling is active. */
@@ -90,9 +101,9 @@ object PerformanceBooster {
         }
     }
 
-    /** Keeps signalling scroll work for as long as [isMoving], until cancelled. */
+    /** Keeps signalling scroll work while [isMoving] and the launcher is in front, until cancelled. */
     suspend fun boostWhile(isMoving: () -> Boolean) {
-        snapshotFlow(isMoving).collectLatest { moving ->
+        snapshotFlow { inForeground && isMoving() }.collectLatest { moving ->
             while (moving) {
                 boostScrollTick()
                 delay(48)
