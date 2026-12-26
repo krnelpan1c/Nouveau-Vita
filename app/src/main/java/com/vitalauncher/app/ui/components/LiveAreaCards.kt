@@ -111,6 +111,7 @@ internal fun LiveAreaLayer(
     cards: List<AppInfo>,
     showHomeArrow: Boolean,
     showCursor: Boolean,
+    canContinue: (AppInfo) -> Boolean,
     loadContent: suspend (AppInfo, previous: LiveAreaContent?) -> LiveAreaContent,
 ) {
     // Positions here are physical (the corner peels from the right, home is on the left).
@@ -123,7 +124,7 @@ internal fun LiveAreaLayer(
 
         cards.forEachIndexed { index, app ->
             key(app.key) {
-                LiveAreaCard(state, app, page = index + 1, showCursor, loadContent)
+                LiveAreaCard(state, app, page = index + 1, showCursor, canContinue(app), loadContent)
             }
         }
         state.opening?.let { SpinningBubble(it) }
@@ -145,6 +146,7 @@ private fun LiveAreaCard(
     app: AppInfo,
     page: Int,
     showCursor: Boolean,
+    canContinue: Boolean,
     loadContent: suspend (AppInfo, previous: LiveAreaContent?) -> LiveAreaContent,
 ) {
     val key = app.key
@@ -239,6 +241,7 @@ private fun LiveAreaCard(
 
             val count = 1 + shortcuts.size
             StartButton(
+                label = if (canContinue) "Continue" else "Start",
                 icon = customIcon ?: content?.icon ?: app.icon,
                 colors = colors,
                 modifier = Modifier
@@ -314,7 +317,13 @@ private fun itemRect(item: Int, count: Int, w: Float, h: Float): Rect {
 }
 
 @Composable
-private fun StartButton(icon: ImageBitmap, colors: CardColors, modifier: Modifier, onClick: () -> Unit) {
+private fun StartButton(
+    label: String,
+    icon: ImageBitmap,
+    colors: CardColors,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
     BoxWithConstraints(
         modifier
             .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick)
@@ -370,7 +379,7 @@ private fun StartButton(icon: ImageBitmap, colors: CardColors, modifier: Modifie
                 contentAlignment = Alignment.Center,
             ) {
                 val textSize = with(LocalDensity.current) { (frameHeight * 0.13f).toSp() }
-                Text("Start", color = Color.White, fontSize = textSize, lineHeight = textSize, maxLines = 1)
+                Text(label, color = Color.White, fontSize = textSize, lineHeight = textSize, maxLines = 1)
             }
         }
     }

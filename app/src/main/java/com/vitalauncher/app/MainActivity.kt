@@ -631,6 +631,7 @@ private fun VitaLauncherRoot(
             cards = viewModel.recentApps,
             showHomeArrow = !viewModel.isEditMode && !viewModel.wallpaperPickerOpen,
             showCursor = viewModel.showFocusRing,
+            canContinue = viewModel::canContinue,
             loadContent = viewModel::loadLiveArea,
         )
         // FolderScreen steps aside for this while a card opened from it is showing.

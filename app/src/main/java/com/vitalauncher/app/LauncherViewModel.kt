@@ -106,6 +106,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
      * the user has been away, when finding one on top means they opened it again elsewhere. */
     private val closedPackages = mutableMapOf<String, Boolean>()
 
+    /** Packages in Android's own recents, or null while Shizuku isn't available to tell us. */
+    private var livePackages by mutableStateOf<Set<String>?>(null)
+
+    /** Whether starting [app] would return to it where it was left. Always false without Shizuku, and
+     * for pinned shortcuts, which open their own page rather than resuming the app. */
+    fun canContinue(app: AppInfo): Boolean =
+        !app.isShortcut && livePackages?.contains(app.packageName) == true
+
     // --- Customize ---
     var launchAnimationEnabled by mutableStateOf(LauncherStateStore.launchAnimationEnabled(application))
         private set
@@ -221,6 +229,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         SoundManager.notifyAppLaunched()
         unstartedCards.remove(app.key)
         closedPackages.remove(app.packageName)
+        livePackages = livePackages?.plus(app.packageName)
         recordRecentApp(app)
         return true
     }
@@ -234,6 +243,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         SoundManager.notifyAppLaunched()
         unstartedCards.remove(card.key)
         closedPackages.remove(card.packageName)
+        livePackages = livePackages?.plus(card.packageName)
         recordRecentApp(card)
     }
 
@@ -250,6 +260,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         // Nothing to clear from recents if the card was only ever looked at.
         if (unstartedCards.remove(app.key)) return
         closedPackages[app.packageName] = false
+        livePackages = livePackages?.minus(app.packageName)
         viewModelScope.launch {
             ShizukuRecentsClient.closeApp(getApplication(), app.packageName)
         }
@@ -299,15 +310,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private suspend fun syncRecentAppsOnce(): Boolean {
-        val livePackages = ShizukuRecentsClient.queryRecentPackages(getApplication(), maxCount = 24)
-            ?: return false
+        val listed = ShizukuRecentsClient.queryRecentPackages(getApplication(), maxCount = 24)
+        if (listed == null) {
+            livePackages = null
+            return false
+        }
         val ownPkg = getApplication<Application>().packageName
         val byPkg = appsByPackage
-        val top = livePackages.firstOrNull { it != ownPkg }
+        val top = listed.firstOrNull { it != ownPkg }
         closedPackages.entries.removeAll { (pkg, wasAway) ->
-            pkg !in livePackages || (wasAway && pkg == top)
+            pkg !in listed || (wasAway && pkg == top)
         }
-        val live = livePackages.filter { it != ownPkg && it !in closedPackages }
+        val live = listed.filter { it != ownPkg && it !in closedPackages }
+        livePackages = live.toSet()
         // Android lists a pinned shortcut under its app, so keep showing the shortcut's own card.
         val shortcutPackages = recentApps.filter { it.isShortcut }.mapTo(mutableSetOf()) { it.packageName }
         val openKeys = recentApps.mapTo(mutableSetOf()) { it.key }

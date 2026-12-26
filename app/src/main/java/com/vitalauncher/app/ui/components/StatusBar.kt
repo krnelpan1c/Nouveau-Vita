@@ -396,7 +396,7 @@ private fun BatteryGlyph(percent: Int) {
                     modifier = Modifier
                         .fillMaxHeight()
                         .fillMaxWidth(fillFraction)
-                        .background(if (clamped <= 15) BatteryFillRedBrush else BatteryFillGreenBrush),
+                        .background(if (clamped <= 20) BatteryFillRedBrush else BatteryFillGreenBrush),
                 )
             }
             Box(

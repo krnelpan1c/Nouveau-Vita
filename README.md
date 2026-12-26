@@ -20,7 +20,7 @@ A PS Vita style launcher for Android devices/handhelds featuring music and sound
 
 ### Recent apps
 - up to 6 recent apps in the status bar; tap one to jump to its card
-- optional [Shizuku](https://shizuku.rikka.app/) support keeps the list in sync with Android's own recents; closing a card then also swipes the app away there
+- optional [Shizuku](https://shizuku.rikka.app/) support keeps the list in sync with Android's own recents; closing a card then also swipes the app away there, and Start becomes Continue on apps that are still open
 
 ### Edit mode
 - move apps and folders anywhere on the grid, including leaving gaps
