@@ -41,6 +41,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Installs next to the release build, with its own data. Named in src/debug/res.
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

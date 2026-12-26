@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Converted from icons/back-arrow.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="30dp"
+    android:height="28dp"
+    android:viewportWidth="30"
+    android:viewportHeight="28">
+    <path
+        android:pathData="M11,11 H20 A6.8,6.8 0 0,1 20,24.6"
+        android:strokeColor="#F2F2F2"
+        android:strokeWidth="4.6"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M1,11 L11.4,1 V21 Z"
+        android:fillColor="#F2F2F2" />
+</vector>

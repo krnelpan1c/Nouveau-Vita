@@ -135,6 +135,14 @@ object SoundManager {
 
     private fun customMusicFile(context: Context) = File(context.filesDir, "custom_music")
 
+    /** Clears what an interrupted [setCustomMusic] or a missing custom track left behind. */
+    fun removeLeftovers(context: Context) {
+        File(context.filesDir, "custom_music.tmp").delete()
+        if (!customMusicFile(context).exists()) {
+            prefs(context).edit().remove("use_custom_music").remove("custom_music_name").apply()
+        }
+    }
+
     private fun prefs(context: Context) =
         context.getSharedPreferences("sound_prefs", Context.MODE_PRIVATE)
 

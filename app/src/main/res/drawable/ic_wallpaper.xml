@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Converted from icons/wallpaper.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="44dp"
+    android:height="30dp"
+    android:viewportWidth="132"
+    android:viewportHeight="90">
+    <path
+        android:pathData="M16,0 H116 A16,16 0 0,1 132,16 V74 A16,16 0 0,1 116,90 H16 A16,16 0 0,1 0,74 V16 A16,16 0 0,1 16,0 Z M18,9 A9,9 0 0,0 9,18 V54 C70,58 90,30 123,34 V18 A9,9 0 0,0 114,9 Z"
+        android:fillColor="#F8F8F8"
+        android:fillType="evenOdd" />
+</vector>

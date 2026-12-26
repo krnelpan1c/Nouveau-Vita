@@ -4,16 +4,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -42,6 +37,7 @@ import com.vitalauncher.app.audio.SoundManager
 import com.vitalauncher.app.model.FolderInfo
 import com.vitalauncher.app.model.SlotLocation
 import com.vitalauncher.app.ui.components.LiveAreaState
+import com.vitalauncher.app.ui.components.CornerBackButton
 import com.vitalauncher.app.ui.components.FOLDER_PITCH_SCALE
 import com.vitalauncher.app.ui.components.GRID_BUBBLE_SIZE
 import com.vitalauncher.app.ui.components.LaunchableAppBubble
@@ -149,19 +145,12 @@ fun FolderScreen(
             }
         }
 
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .navigationBarsPadding()
-                .padding(start = 24.dp, bottom = 20.dp)
-                .clickable {
-                    SoundManager.playItemTap()
-                    viewModel.closeFolder()
-                },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
-            Text(text = "  Back", color = Color.White, fontSize = 16.sp)
-        }
+        CornerBackButton(
+            modifier = Modifier.align(Alignment.BottomStart),
+            onClick = {
+                SoundManager.playItemTap()
+                viewModel.closeFolder()
+            },
+        )
     }
 }

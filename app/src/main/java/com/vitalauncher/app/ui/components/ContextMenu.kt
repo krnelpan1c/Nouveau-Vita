@@ -53,14 +53,7 @@ fun BubbleContextMenu(
 ) {
     val firstAppAction = if (showCreateFolder) 1 else 0
     val focus = rememberMenuFocus(firstAppAction + if (showAppActions) 2 else 0, active)
-    Column(
-        modifier = modifier
-            .width(180.dp)
-            .background(VitaColors.ContextMenuBg, RoundedCornerShape(10.dp))
-            // Outside the clip, so the cursor can be seen closing in.
-            .then(focus.cursor())
-            .clip(RoundedCornerShape(10.dp)),
-    ) {
+    Column(modifier = modifier.menuPanel(focus)) {
         if (showCreateFolder) focus.MenuRow(0, text = "Create Folder", onClick = onCreateFolder)
         if (showAppActions) {
             if (showCreateFolder) MenuDivider()
@@ -71,25 +64,29 @@ fun BubbleContextMenu(
     }
 }
 
-/** Register at the launcher root so results still arrive if the edit screen is recreated. */
+/** The menus for picking a bubble's icon, opened by calling the result with its key, and a card's
+ * image, opened by [LauncherViewModel.cardMenuKey]. Register at the launcher root so results still
+ * arrive if the screen that asked is recreated. */
 @Composable
-internal fun rememberIconPicker(viewModel: LauncherViewModel): (String) -> Unit {
-    var menuKey by rememberSaveable { mutableStateOf<String?>(null) }
+internal fun rememberImageMenus(viewModel: LauncherViewModel): (String) -> Unit {
+    var iconKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var cardKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingIsCard by rememberSaveable { mutableStateOf(false) }
     val onResult: (Uri?) -> Unit = { uri ->
         val key = pendingKey
         pendingKey = null
-        if (key != null && uri != null) viewModel.setCustomIcon(key, uri)
+        if (key != null && uri != null) {
+            if (pendingIsCard) viewModel.setCardImage(key, uri) else viewModel.setCustomIcon(key, uri)
+        }
     }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), onResult)
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia(), onResult)
 
-    menuKey?.let { key ->
+    fun sources(key: String, isCard: Boolean): List<Pair<String, () -> Unit>> {
         fun pick(launch: () -> Unit) {
-            SoundManager.playItemTap()
-            menuKey = null
-            viewModel.dismissContextMenu()
             pendingKey = key
+            pendingIsCard = isCard
             try {
                 launch()
             } catch (_: ActivityNotFoundException) {
@@ -97,56 +94,93 @@ internal fun rememberIconPicker(viewModel: LauncherViewModel): (String) -> Unit 
                 viewModel.showPickerUnavailable()
             }
         }
+        return listOf(
+            "Files" to { pick { files.launch(arrayOf("image/*")) } },
+            "Gallery" to {
+                pick { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+            },
+        )
+    }
 
-        Dialog(onDismissRequest = {
-            // Outside taps bypass both the activity and the dialog content.
-            viewModel.onTouchInteraction()
-            menuKey = null
-        }) {
-            // Dialog has its own window, so its input bypasses MainActivity.
-            val canRestore = key in viewModel.customIcons
-            val focus = rememberMenuFocus(if (canRestore) 3 else 2)
-            Column(
-                Modifier.width(180.dp)
-                    .pointerInput(viewModel) {
-                        awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                            viewModel.onTouchInteraction()
-                        }
+    iconKey?.let { key ->
+        val restore = "Restore Default" to { viewModel.setCustomIcon(key, null) }
+        MenuDialog(
+            viewModel,
+            rows = sources(key, isCard = false) + if (key in viewModel.customIcons) listOf(restore) else emptyList(),
+            onSelect = viewModel::dismissContextMenu,
+            onClose = { iconKey = null },
+        )
+    }
+    viewModel.cardMenuKey?.let { key ->
+        val remove = "Remove Image" to { viewModel.setCardImage(key, null) }
+        MenuDialog(
+            viewModel,
+            rows = listOf("Card Image" to { cardKey = key }) +
+                if (key in viewModel.cardImages) listOf(remove) else emptyList(),
+            onClose = viewModel::closeCardMenu,
+        )
+    }
+    cardKey?.let { key ->
+        MenuDialog(viewModel, rows = sources(key, isCard = true), onClose = { cardKey = null })
+    }
+    return remember { { key: String -> iconKey = key } }
+}
+
+/** A menu in the middle of the screen, which closes once one of its [rows] is chosen. [onSelect]
+ * runs before the chosen row's own action. */
+@Composable
+private fun MenuDialog(
+    viewModel: LauncherViewModel,
+    rows: List<Pair<String, () -> Unit>>,
+    onSelect: () -> Unit = {},
+    onClose: () -> Unit,
+) {
+    Dialog(onDismissRequest = {
+        // Outside taps bypass both the activity and the dialog content.
+        viewModel.onTouchInteraction()
+        onClose()
+    }) {
+        // Dialog has its own window, so its input bypasses MainActivity.
+        val focus = rememberMenuFocus(rows.size)
+        Column(
+            Modifier
+                .pointerInput(viewModel) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        viewModel.onTouchInteraction()
                     }
-                    .onPreviewKeyEvent {
-                        val event = it.nativeKeyEvent
-                        if (event.isNavigationPress()) viewModel.onButtonInteraction()
-                        if (event.keyCode != KeyEvent.KEYCODE_BUTTON_B &&
-                            event.keyCode != KeyEvent.KEYCODE_ESCAPE
-                        ) return@onPreviewKeyEvent false
-                        if (event.action == KeyEvent.ACTION_DOWN) menuKey = null
-                        true
-                    }
-                    .background(VitaColors.ContextMenuBg, RoundedCornerShape(10.dp))
-                    // Outside the clip, so the cursor can be seen closing in.
-                    .then(focus.cursor())
-                    .clip(RoundedCornerShape(10.dp)),
-            ) {
-                focus.MenuRow(0, "Files") { pick { files.launch(arrayOf("image/*")) } }
-                MenuDivider()
-                focus.MenuRow(1, "Gallery") {
-                    pick { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
                 }
-                if (canRestore) {
-                    MenuDivider()
-                    focus.MenuRow(2, "Restore Default") {
-                        SoundManager.playItemTap()
-                        menuKey = null
-                        viewModel.dismissContextMenu()
-                        viewModel.setCustomIcon(key, null)
-                    }
+                .onPreviewKeyEvent {
+                    val event = it.nativeKeyEvent
+                    if (event.isNavigationPress()) viewModel.onButtonInteraction()
+                    if (event.keyCode != KeyEvent.KEYCODE_BUTTON_B &&
+                        event.keyCode != KeyEvent.KEYCODE_ESCAPE
+                    ) return@onPreviewKeyEvent false
+                    if (event.action == KeyEvent.ACTION_DOWN) onClose()
+                    true
+                }
+                .menuPanel(focus),
+        ) {
+            rows.forEachIndexed { index, (text, action) ->
+                if (index > 0) MenuDivider()
+                focus.MenuRow(index, text) {
+                    SoundManager.playItemTap()
+                    onClose()
+                    onSelect()
+                    action()
                 }
             }
         }
     }
-    return remember { { key: String -> menuKey = key } }
 }
+
+@Composable
+private fun Modifier.menuPanel(focus: MenuFocus): Modifier = this
+    .width(180.dp)
+    .background(VitaColors.ContextMenuBg, RoundedCornerShape(10.dp))
+    // Outside the clip, so the cursor can be seen closing in.
+    .then(focus.cursor())
+    .clip(RoundedCornerShape(10.dp))
 
 @Composable
 private fun MenuFocus.MenuRow(index: Int, text: String, onClick: () -> Unit) {

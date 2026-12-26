@@ -4,6 +4,7 @@ import android.view.KeyEvent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalAnimationApi
+import androidx.compose.foundation.ScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -13,6 +14,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -28,6 +30,9 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlin.math.ceil
 
 // Menus keep real keyboard focus for the next key press, including in touch mode.
 internal val LocalShowMenuFocus = compositionLocalOf { false }
@@ -63,6 +68,17 @@ internal class MenuFocus(count: Int, initialIndex: Int = 0) {
     private var selected by mutableIntStateOf(initialIndex.coerceIn(rows.indices))
 
     fun select(index: Int = selected) = rows[index].requestFocus()
+
+    /** Scrolls to the selected row once the list has a size. A list that opens on a row further down
+     * takes focus before that, too early for focus itself to scroll it into view. */
+    suspend fun revealSelected(scroll: ScrollState) {
+        val row = snapshotFlow { bounds[selected].value?.takeIf { scroll.viewportSize > 0 } }.filterNotNull().first()
+        val bottom = row.top + row.height
+        when {
+            row.top < scroll.value -> scroll.scrollTo(row.top.toInt())
+            bottom > scroll.value + scroll.viewportSize -> scroll.scrollTo(ceil(bottom - scroll.viewportSize).toInt())
+        }
+    }
 
     /** Measure direct children in the column's coordinates so scrolling moves the cursor with them. */
     fun measureRow(index: Int) = Modifier.onPlaced {

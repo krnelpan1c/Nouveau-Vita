@@ -14,6 +14,8 @@ A PS Vita style launcher for Android devices/handhelds featuring music and sound
 ### LiveArea cards
 - tapping a bubble spins it open into a card with a Start button and up to 5 of the app's own shortcuts*
 - each card is colored to match its app's icon
+- tabs at the top of a card open its menu, the app's Android info page, and its page in the store it was installed from
+- use any image from your gallery or files as a card's background, from the card's menu
 - swipe left and right between the home screen and your open cards
 - peel a card from its top right corner, or hold Circle/B, to close it
 - leaving an app with the Home button brings you back to its card; press Home again for the home screen
@@ -24,7 +26,8 @@ A PS Vita style launcher for Android devices/handhelds featuring music and sound
 
 ### Edit mode
 - move apps and folders anywhere on the grid, including leaving gaps
-- drop one app on another to make a folder, or carry an app out of a folder to remove it
+- icons slide aside to make room for the one you're moving
+- make a folder from an app's menu, drop more apps on it to add them, or carry an app out to remove it
 - add pages, and remove empty ones
 - change any app's icon to an image from your gallery or files, and restore the original at any time
 - open an app's Android info page, for example to uninstall it
@@ -35,6 +38,8 @@ A PS Vita style launcher for Android devices/handhelds featuring music and sound
 - custom background music from your own audio files
 - separate volume for music and sound effects
 - launch animation can be turned off
+- PlayStation or Xbox button icons
+- custom icons and card images are cleaned up when the launcher next starts after their app or shortcut is removed
 
 ### Sound
 - PS Vita system sounds and looped menu music
@@ -60,12 +65,12 @@ In edit mode:
 | Pick up or drop an icon | Hold and drag, or tap it and then tap where it should go | X |
 | Move an icon to another page | Drag it past the top or bottom of the screen | Carry it past the top or bottom row |
 | Open an icon's menu | Tap its "..." badge | Y |
-| Open Customize (backgrounds, music, volume, animation) | Tap the wallpaper button in the top left | Touch only |
-| Add or remove a page | Tap + or the trash can | Touch only |
+| Open Customize (backgrounds, music, volume, animation, button icons) | Tap the wallpaper button in the bottom right of a page | Touch only |
+| Add or remove a page | Tap + where the new page should go, or the trash can on an empty page | Touch only |
 
 To rename a folder, open it outside edit mode and tap its name.
 
-Buttons use Android's names. The on-screen hints in edit mode show PlayStation symbols: ○ is B, □ is X and △ is Y.
+Buttons use Android's names. The on-screen hints in edit mode show PlayStation symbols by default: ○ is B, □ is X and △ is Y. To show Xbox letters instead, choose Customize > Button Icons > Xbox.
 
 ## Installation
 1. Download the latest APK from [Releases](https://github.com/krnelpan1c/Nouveau-Vita/releases) and install it. Android 8.0 or newer is required.

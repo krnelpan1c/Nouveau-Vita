@@ -3,6 +3,7 @@ package com.vitalauncher.app
 import android.app.Application
 import android.net.Uri
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -17,7 +18,8 @@ import com.vitalauncher.app.audio.SoundManager
 import com.vitalauncher.app.model.AppInfo
 import com.vitalauncher.app.model.AppRepository
 import com.vitalauncher.app.model.BackgroundMode
-import com.vitalauncher.app.model.CustomIconStore
+import com.vitalauncher.app.model.ButtonGlyphs
+import com.vitalauncher.app.model.CustomImageStore
 import com.vitalauncher.app.model.FolderInfo
 import com.vitalauncher.app.model.GridItem
 import com.vitalauncher.app.model.LauncherStateStore
@@ -29,7 +31,9 @@ import com.vitalauncher.app.model.PendingDrop
 import com.vitalauncher.app.model.ROW_SLOT_COUNTS
 import com.vitalauncher.app.model.SLOTS_PER_PAGE
 import com.vitalauncher.app.model.SlotLocation
+import com.vitalauncher.app.model.shiftsToMakeRoom
 import com.vitalauncher.app.recents.ShizukuRecentsClient
+import com.vitalauncher.app.ui.components.CardTab
 import com.vitalauncher.app.ui.components.LiveAreaGrid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +50,9 @@ import kotlin.math.roundToInt
 private const val MAX_RECENT_APPS = 6
 private const val DROP_SAFETY_TIMEOUT_MS = 450L
 
+/** Cleanup only has to run once each time the launcher's process starts. */
+private var cleanedUp = false
+
 @Stable
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -58,10 +65,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private var appsByPackage: Map<String, AppInfo> = emptyMap()
     private var appsByKey: Map<String, AppInfo> = emptyMap()
 
-    private val iconStore = CustomIconStore(application)
+    private val iconStore = CustomImageStore.icons(application)
     private val iconLock = Mutex()
     private val iconOverrides = mutableStateMapOf<String, ImageBitmap>()
     val customIcons: Map<String, ImageBitmap> get() = iconOverrides
+
+    // These are screen-sized, so unlike icons they're only in memory while their card is open.
+    private val cardImageStore = CustomImageStore.cards(application)
+    private val cardImageLock = Mutex()
+    private val loadedCardImages = mutableStateMapOf<String, ImageBitmap>()
+    private var openCardKeys: Set<String> = emptySet()
+    val cardImages: Map<String, ImageBitmap> get() = loadedCardImages
+
+    /** The card whose menu is open. */
+    var cardMenuKey by mutableStateOf<String?>(null)
+        private set
 
     var currentPageIndex by mutableStateOf(0)
         private set
@@ -123,6 +141,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         LauncherStateStore.setLaunchAnimationEnabled(getApplication(), launchAnimationEnabled)
     }
 
+    var buttonGlyphs by mutableStateOf(LauncherStateStore.buttonGlyphs(application))
+        private set
+
+    fun selectButtonGlyphs(glyphs: ButtonGlyphs) {
+        buttonGlyphs = glyphs
+        LauncherStateStore.setButtonGlyphs(getApplication(), glyphs)
+    }
+
     var wallpaperPickerOpen by mutableStateOf(false)
         private set
     var backgroundMode by mutableStateOf(BackgroundMode.GRADIENT)
@@ -179,6 +205,32 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             isLoading = false
             refreshRecentApps()
             observeStateForPersistence()
+            if (!cleanedUp) {
+                cleanedUp = true
+                removeOrphans()
+            }
+        }
+    }
+
+    /** Deletes saved images and other files that no longer belong to anything. The layout needs no
+     * such step: whatever is gone was dropped while restoring it, and the result is saved again. */
+    private suspend fun removeOrphans() {
+        val app = getApplication<Application>()
+        val installed = appsByKey.keys
+        // Nothing at all being installed means the query failed.
+        if (installed.isEmpty()) return
+        try {
+            withContext(Dispatchers.IO) {
+                SoundManager.removeLeftovers(app)
+                val pinned = AppRepository.pinnedShortcutKeys(app)
+                val stillExists = { key: String -> AppRepository.stillExists(app, key, pinned) }
+                iconLock.withLock { iconStore.prune(installed, stillExists) }
+                cardImageLock.withLock { cardImageStore.prune(installed, stillExists) }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Tried again on the next start.
         }
     }
 
@@ -206,9 +258,48 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setCardImage(key: String, uri: Uri?) {
+        viewModelScope.launch {
+            cardImageLock.withLock {
+                try {
+                    val image = cardImageStore.update(key, uri)
+                    if (image == null || key !in openCardKeys) loadedCardImages.remove(key) else loadedCardImages[key] = image
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    toast = "Couldn't update card image"
+                }
+            }
+        }
+    }
+
+    /** Loads the images of the cards in [keys] and lets go of all others. */
+    suspend fun showCardImages(keys: Set<String>) {
+        openCardKeys = keys
+        cardImageLock.withLock {
+            (loadedCardImages.keys - keys).forEach { loadedCardImages.remove(it) }
+            for (key in keys - loadedCardImages.keys) {
+                cardImageStore.load(key)?.let { loadedCardImages[key] = it }
+            }
+        }
+    }
+
+    fun closeCardMenu() {
+        cardMenuKey = null
+    }
+
+    fun onCardTab(card: AppInfo, tab: CardTab) {
+        SoundManager.playItemTap()
+        when (tab) {
+            CardTab.MENU -> cardMenuKey = card.key
+            CardTab.APP_INFO -> AppRepository.openAppInfo(getApplication(), card)
+            CardTab.STORE -> if (!AppRepository.openStore(getApplication(), card)) toast = "Can't open the store"
+        }
+    }
+
     private suspend fun indexLoadedApps(apps: List<AppInfo>) {
         iconLock.withLock {
-            iconOverrides.putAll(iconStore.load(apps.filter { it.key !in iconOverrides }))
+            iconOverrides.putAll(iconStore.loadAll(apps.filter { it.key !in iconOverrides }))
         }
         val byPkg = LinkedHashMap<String, AppInfo>(apps.size)
         for (app in apps) {
@@ -542,7 +633,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         dropSafetyJob = null
         pendingDrop = null
         if (!drop.isCancel && drop.source != drop.target) {
-            performMoveOrMerge(drop.source, drop.target)
+            performMove(drop.source, drop.target)
         }
     }
 
@@ -612,7 +703,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (slotAt(location) != null) openContextMenu(location)
     }
 
-    /** The Square/X "lift" button: grabs whatever the cursor is on, or drops/merges a held item
+    /** The Square/X "lift" button: grabs whatever the cursor is on, or drops a held item
      * at the cursor's current position — the gamepad equivalent of tapping a slot twice. */
     fun toggleLiftAtFocus() {
         if (!isEditMode) return
@@ -659,14 +750,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         focusedSlot = location
     }
 
-    /** Moves the cursor to follow a live touch drag, without performing a move/merge yet. */
+    /** Moves the cursor to follow a live touch drag, which only shows how the
+     * other items would make room. Nothing is moved until the drop. */
     fun updateDragHover(location: SlotLocation) {
         // A drag that began on an empty slot carries nothing.
         if (grabbed == null) return
         focusedSlot = location
     }
 
-    /** Ends a touch drag: drops/merges the held item at the cursor's current position. */
+    /** Ends a touch drag: drops the held item at the cursor's current position. */
     fun endDrag() {
         if (grabbed == null) return
         val location = focusedSlot ?: run { grabbed = null; return }
@@ -755,8 +847,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         AppRepository.openAppInfo(getApplication(), app)
     }
 
-    fun addPage() {
-        pages.add(Page())
+    /** Adds an empty page right below [pageIndex] and goes to it, along with any held item. */
+    fun addPageBelow(pageIndex: Int) {
+        finalizePendingDrop()
+        val newIndex = (pageIndex + 1).coerceIn(0, pages.size)
+        pages.add(newIndex, Page())
+        grabbed = (grabbed as? SlotLocation.Home)?.let {
+            if (it.pageIndex >= newIndex) it.copy(pageIndex = it.pageIndex + 1) else it
+        }
+        showPage(newIndex)
+    }
+
+    /** Scrolls to a page, taking the cursor and any held item along. */
+    fun showPage(pageIndex: Int) {
+        if (pageIndex !in pages.indices) return
+        currentPageIndex = pageIndex
+        pendingPageScrollTo = pageIndex
+        focusedSlot = (focusedSlot as? SlotLocation.Home)?.copy(pageIndex = pageIndex)
     }
 
     fun consumeToast() {
@@ -912,7 +1019,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
      * or force it onto an already-full page), it's relocated to a real home slot but left grabbed
      * exactly as if picked up from the home screen directly, so the user keeps full control of
      * where it finally ends up — including carrying it to a different page — before dropping it
-     * themselves through the normal move/merge flow. */
+     * themselves as usual. */
     private fun tryEjectFromFolder() {
         pullFromFolderKeepGrabbed()
     }
@@ -1098,46 +1205,71 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         return null
     }
 
-    // ---------- Move / merge ----------
+    // ---------- Moving ----------
 
-    private fun performMoveOrMerge(source: SlotLocation, dest: SlotLocation) {
-        val sourceItem = slotAt(source) ?: return
-        val destItem = slotAt(dest)
+    private fun SlotLocation.sharesGridWith(other: SlotLocation): Boolean = withSlotIndex(0) == other.withSlotIndex(0)
 
-        when {
-            destItem == null -> {
-                setSlot(dest, sourceItem)
-                clearSlot(source)
-            }
-            destItem is GridItem.Entry && sourceItem is GridItem.Entry && dest is SlotLocation.Home -> {
-                // Dropping one app onto another creates a folder containing both (folders cannot nest).
-                val folder = FolderInfo().apply {
-                    items[0] = destItem.app
-                    items[1] = sourceItem.app
-                }
-                setSlot(dest, GridItem.FolderEntry(folder))
-                clearSlot(source)
-            }
-            destItem is GridItem.Entry && sourceItem is GridItem.Entry -> {
-                // Both slots live inside the same folder: reorder by swapping instead of nesting.
-                setSlot(dest, sourceItem)
-                setSlot(source, destItem)
-            }
-            destItem is GridItem.FolderEntry && sourceItem is GridItem.Entry -> {
-                val freeSlot = destItem.folder.firstEmptySlot()
-                if (freeSlot < 0) {
-                    toast = "Folder is full"
-                    return
-                }
-                destItem.folder.items[freeSlot] = sourceItem.app
-                clearSlot(source)
-            }
-            else -> {
-                // Folder onto folder, or folder onto itself: simple swap of positions.
-                setSlot(dest, sourceItem)
-                setSlot(source, destItem)
-            }
+    /** Whether dropping what's at [source] on [dest] puts it inside the folder there. A full folder
+     * makes room like anything else. */
+    private fun entersFolder(source: SlotLocation, dest: SlotLocation): Boolean {
+        val folder = (slotAt(dest) as? GridItem.FolderEntry)?.folder ?: return false
+        return slotAt(source) is GridItem.Entry && folder.firstEmptySlot() >= 0
+    }
+
+    /** How the items around [dest] move aside for the one at [source], by slot index in [dest]'s
+     * grid. Null if that grid is full. */
+    private fun shiftsFor(source: SlotLocation, dest: SlotLocation): Map<Int, Int>? {
+        if (source == dest || entersFolder(source, dest)) return emptyMap()
+        return shiftsToMakeRoom(
+            occupied = List(SLOTS_PER_PAGE) { slotAt(dest.withSlotIndex(it)) != null },
+            target = dest.slotIndexInGrid,
+            vacated = source.slotIndexInGrid.takeIf { source.sharesGridWith(dest) },
+        )
+    }
+
+    /** Where a held or landing item is about to go, and what is making room for it there. */
+    private val makingRoom: Pair<SlotLocation, Map<Int, Int>>? by derivedStateOf {
+        val drop = pendingDrop
+        val source = drop?.source ?: grabbed
+        val dest = if (drop != null) drop.target else focusedSlot
+        if (source == null || dest == null || slotAt(source) == null) null
+        else shiftsFor(source, dest)?.let { dest to it }
+    }
+
+    /** The slot where the item at [location] is shown: its own, unless it's making room. */
+    fun shownSlotIndex(location: SlotLocation): Int {
+        val own = location.slotIndexInGrid
+        val (dest, shifts) = makingRoom ?: return own
+        return if (location.sharesGridWith(dest)) shifts[own] ?: own else own
+    }
+
+    /** Whether something making room is being shown in the slot at [location]. */
+    fun isShiftedInto(location: SlotLocation): Boolean {
+        val (dest, shifts) = makingRoom ?: return false
+        return location.sharesGridWith(dest) && location.slotIndexInGrid in shifts.values
+    }
+
+    /** Puts the item at [source] in [dest], with the items there moving aside, or into the folder
+     * that's there. */
+    private fun performMove(source: SlotLocation, dest: SlotLocation) {
+        val item = slotAt(source) ?: return
+        if (entersFolder(source, dest)) {
+            val folder = (slotAt(dest) as GridItem.FolderEntry).folder
+            folder.items[folder.firstEmptySlot()] = (item as GridItem.Entry).app
+            clearSlot(source)
+            return
         }
+        val shifts = shiftsFor(source, dest)
+        if (shifts == null) {
+            // Only another page can be completely full. Trade places with the item there.
+            setSlot(source, slotAt(dest))
+            setSlot(dest, item)
+            return
+        }
+        val moved = shifts.map { (from, to) -> to to slotAt(dest.withSlotIndex(from)) }
+        setSlot(source, null)
+        for ((to, shifted) in moved) setSlot(dest.withSlotIndex(to), shifted)
+        setSlot(dest, item)
     }
 
     private fun clearSlot(location: SlotLocation) {

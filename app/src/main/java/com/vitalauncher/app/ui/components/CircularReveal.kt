@@ -29,8 +29,13 @@ private val HOME_BUBBLE_RADIUS = 46.dp
 // (10.dp) above the centered Column's vertical midpoint.
 private val HOME_LABEL_HALF_OFFSET = 10.dp
 
-private val EDIT_GRID_H_PAD = 48.dp // 28.dp panel margin + 20.dp PageGrid padding
-private val EDIT_GRID_V_PAD = 56.dp // 40.dp panel margin + 16.dp PageGrid padding
+/** Space around the current page's frame in edit mode, and between that frame and its grid. */
+internal val EDIT_PAGE_H_MARGIN = 64.dp
+internal val EDIT_PAGE_V_MARGIN = 48.dp
+internal val EDIT_PAGE_PADDING = 8.dp
+
+private val EDIT_GRID_H_PAD = EDIT_PAGE_H_MARGIN + EDIT_PAGE_PADDING
+private val EDIT_GRID_V_PAD = EDIT_PAGE_V_MARGIN + EDIT_PAGE_PADDING
 private val EDIT_BUBBLE_RADIUS = 32.dp
 
 /**

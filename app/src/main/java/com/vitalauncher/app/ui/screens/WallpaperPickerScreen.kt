@@ -15,12 +15,15 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,6 +47,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.Icon
@@ -51,6 +55,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +69,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -77,9 +83,15 @@ import androidx.compose.ui.unit.sp
 import com.vitalauncher.app.LauncherViewModel
 import com.vitalauncher.app.audio.SoundManager
 import com.vitalauncher.app.model.BackgroundMode
+import com.vitalauncher.app.model.ButtonGlyphs
 import com.vitalauncher.app.ui.components.MenuFocus
 import com.vitalauncher.app.ui.components.STATUS_BAR_HEIGHT
+import com.vitalauncher.app.ui.components.bottom
+import com.vitalauncher.app.ui.components.label
+import com.vitalauncher.app.ui.components.left
 import com.vitalauncher.app.ui.components.rememberMenuFocus
+import com.vitalauncher.app.ui.components.right
+import com.vitalauncher.app.ui.components.top
 import com.vitalauncher.app.ui.theme.VitaColorThemes
 import com.vitalauncher.app.ui.theme.vitaSkyBrush
 import kotlin.math.roundToInt
@@ -93,6 +105,7 @@ private enum class CustomizePage(val depth: Int, val title: String) {
     GRADIENT(2, "Gradient"),
     MUSIC(1, "Music"),
     AUDIO_MIX(1, "Audio Mix"),
+    BUTTON_GLYPHS(1, "Button Icons"),
 }
 
 /**
@@ -116,8 +129,9 @@ fun WallpaperPickerScreen(viewModel: LauncherViewModel, modifier: Modifier = Mod
     }
 
     BackHandler(enabled = viewModel.wallpaperPickerOpen) { goBack() }
-    // Keep the invoking row across submenu visits, even after its page leaves composition.
-    val rootFocus = rememberMenuFocus(4, viewModel.wallpaperPickerOpen && page == CustomizePage.ROOT)
+    // Keep the invoking row and scroll position across submenu visits, even after its page leaves composition.
+    val rootFocus = rememberMenuFocus(5, viewModel.wallpaperPickerOpen && page == CustomizePage.ROOT)
+    val rootScroll = rememberScrollState()
 
     val blockTouchesInteractionSource = remember { MutableInteractionSource() }
     Box(
@@ -170,7 +184,7 @@ fun WallpaperPickerScreen(viewModel: LauncherViewModel, modifier: Modifier = Mod
             ) { current ->
                 val active = viewModel.wallpaperPickerOpen && current == page
                 when (current) {
-                    CustomizePage.ROOT -> ListColumn(rootFocus) {
+                    CustomizePage.ROOT -> ListColumn(rootFocus, rootScroll) {
                         rootFocus.SettingsRow(0, Icons.Filled.Image, "Background", showArrow = true) {
                             page = CustomizePage.BACKGROUND
                         }
@@ -188,6 +202,9 @@ fun WallpaperPickerScreen(viewModel: LauncherViewModel, modifier: Modifier = Mod
                             checked = viewModel.launchAnimationEnabled,
                             onClick = viewModel::toggleLaunchAnimation,
                         )
+                        rootFocus.SettingsRow(4, Icons.Filled.SportsEsports, "Button Icons", showArrow = true) {
+                            page = CustomizePage.BUTTON_GLYPHS
+                        }
                     }
 
                     CustomizePage.BACKGROUND -> BackgroundList(
@@ -206,6 +223,7 @@ fun WallpaperPickerScreen(viewModel: LauncherViewModel, modifier: Modifier = Mod
                     CustomizePage.GRADIENT -> GradientList(viewModel, active)
                     CustomizePage.MUSIC -> MusicList(active)
                     CustomizePage.AUDIO_MIX -> AudioMixList(active)
+                    CustomizePage.BUTTON_GLYPHS -> ButtonGlyphList(viewModel, active)
                 }
             }
         }
@@ -214,10 +232,15 @@ fun WallpaperPickerScreen(viewModel: LauncherViewModel, modifier: Modifier = Mod
 
 /** A centered, width-limited list area so rows don't stretch edge to edge on wide screens. */
 @Composable
-private fun ListColumn(focus: MenuFocus, content: @Composable () -> Unit) {
+private fun ListColumn(
+    focus: MenuFocus,
+    scroll: ScrollState = rememberScrollState(),
+    content: @Composable () -> Unit,
+) {
+    LaunchedEffect(focus, scroll) { focus.revealSelected(scroll) }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         // These short lists need all focus targets attached, including offscreen gradients.
-        Box(Modifier.fillMaxHeight().fillMaxWidth(0.88f).verticalScroll(rememberScrollState())) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(0.88f).verticalScroll(scroll).padding(bottom = 20.dp)) {
             Column(Modifier.fillMaxWidth().then(focus.cursor())) { content() }
         }
     }
@@ -370,6 +393,30 @@ private fun AudioMixList(active: Boolean) {
             },
             onValueChangeFinished = { SoundManager.playSfxPreview() },
         )
+    }
+}
+
+@Composable
+private fun ButtonGlyphList(viewModel: LauncherViewModel, active: Boolean) {
+    val selected = viewModel.buttonGlyphs
+    val focus = rememberMenuFocus(ButtonGlyphs.entries.size, active, selected.ordinal)
+    ListColumn(focus) {
+        ButtonGlyphs.entries.forEach { glyphs ->
+            focus.SettingsRow(
+                index = glyphs.ordinal,
+                label = glyphs.label,
+                leading = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(glyphs.top, glyphs.right, glyphs.bottom, glyphs.left).forEach {
+                            Image(painterResource(it), contentDescription = null, modifier = Modifier.size(28.dp))
+                        }
+                    }
+                },
+                checked = glyphs == selected,
+                showCheckbox = true,
+                onClick = { viewModel.selectButtonGlyphs(glyphs) },
+            )
+        }
     }
 }
 

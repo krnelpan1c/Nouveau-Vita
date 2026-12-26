@@ -8,7 +8,9 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
@@ -30,6 +32,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -312,6 +315,9 @@ fun rememberVitaPagerState(
  * Full-screen vertical pager built specifically for the launcher's fixed page set: every page is
  * composed once with its own hardware `RenderNode`, and scrolling updates only `translationY` in
  * the draw phase — eliminating mid-drag subcomposition, layout passes, and 50%-threshold hitches.
+ *
+ * With [contentPadding], pages are smaller than the pager and their neighbors show in the margins,
+ * [pageSpacing] apart.
  */
 @Composable
 fun VitaVerticalPager(
@@ -319,17 +325,23 @@ fun VitaVerticalPager(
     pageCount: Int,
     key: (pageIndex: Int) -> Any,
     modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(),
+    pageSpacing: Dp = 0.dp,
     pageContent: @Composable (pageIndex: Int) -> Unit,
 ) {
     val density = LocalDensity.current
     val flingThresholdPxPerSec = remember(density) { with(density) { 320.dp.toPx() } }
-    // Plain array avoids triggering recomposition or restarting pointerInput on size changes.
-    val viewportHeightHolder = remember { IntArray(1) }
+    val topPx = with(density) { contentPadding.calculateTopPadding().toPx() }
+    val bottomPx = with(density) { contentPadding.calculateBottomPadding().toPx() }
+    val spacingPx = with(density) { pageSpacing.toPx() }
+    // How far one page is from the next. Plain array avoids triggering recomposition or restarting
+    // pointerInput on size changes.
+    val pagePitchHolder = remember { FloatArray(1) }
 
     Box(
         modifier = modifier
             .clipToBounds()
-            .onSizeChanged { viewportHeightHolder[0] = it.height }
+            .onSizeChanged { pagePitchHolder[0] = it.height - topPx - bottomPx + spacingPx }
             .pointerInput(state, flingThresholdPxPerSec) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -341,28 +353,28 @@ fun VitaVerticalPager(
                         initialOverSlop = overSlop
                     } ?: return@awaitEachGesture
 
-                    val viewportHeight = viewportHeightHolder[0].toFloat()
-                    if (viewportHeight <= 0f) return@awaitEachGesture
+                    val pagePitch = pagePitchHolder[0]
+                    if (pagePitch <= 0f) return@awaitEachGesture
 
                     val velocityTracker = VelocityTracker()
                     velocityTracker.addPointerInputChange(down)
                     velocityTracker.addPointerInputChange(drag)
 
                     state.beginUserDrag()
-                    state.applyUserDragDelta(-initialOverSlop / viewportHeight)
+                    state.applyUserDragDelta(-initialOverSlop / pagePitch)
 
                     val completed = verticalDrag(drag.id) { change ->
                         val dy = change.positionChange().y
                         change.consume()
                         velocityTracker.addPointerInputChange(change)
-                        state.applyUserDragDelta(-dy / viewportHeight)
+                        state.applyUserDragDelta(-dy / pagePitch)
                     }
 
                     val velocityY = if (completed) velocityTracker.calculateVelocity().y else 0f
-                    val pageVelocity = -velocityY / viewportHeight
+                    val pageVelocity = -velocityY / pagePitch
                     state.endUserDrag(
                         pageVelocity = pageVelocity,
-                        flingVelocityThresholdPagesPerSec = flingThresholdPxPerSec / viewportHeight,
+                        flingVelocityThresholdPagesPerSec = flingThresholdPxPerSec / pagePitch,
                     )
                 }
             },
@@ -372,10 +384,11 @@ fun VitaVerticalPager(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .padding(contentPadding)
                         .graphicsLayer {
-                            val delta = pageIndex - state.pageOffset
-                            val visible = delta > -1.0f && delta < 1.0f
-                            translationY = delta * size.height
+                            val shift = (pageIndex - state.pageOffset) * (size.height + spacingPx)
+                            val visible = shift > -(topPx + size.height) && shift < size.height + bottomPx
+                            translationY = shift
                             alpha = if (visible) 1f else 0f
                         },
                 ) {

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Converted from icons/add-page.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="53.3dp"
+    android:height="36dp"
+    android:viewportWidth="148"
+    android:viewportHeight="100">
+    <path
+        android:pathData="M0,50 L56.6,22 A50,50 0 1,1 56.6,78 Z M87,19 V39 H67 V61 H87 V81 H109 V61 H129 V39 H109 V19 Z"
+        android:fillColor="#F8F8F8"
+        android:fillType="evenOdd" />
+</vector>

@@ -15,6 +15,8 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.media.ExifInterface
+import android.net.Uri
+import android.os.Build
 import android.os.Process
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -76,15 +78,7 @@ object AppRepository {
         val canvas = Canvas(out)
         val radius = sizePx / 2f
         canvas.translate(radius, radius)
-        when (orientation) {
-            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> canvas.scale(-1f, 1f)
-            ExifInterface.ORIENTATION_FLIP_VERTICAL -> canvas.scale(1f, -1f)
-            ExifInterface.ORIENTATION_ROTATE_180 -> canvas.rotate(180f)
-            ExifInterface.ORIENTATION_ROTATE_90 -> canvas.rotate(90f)
-            ExifInterface.ORIENTATION_ROTATE_270 -> canvas.rotate(270f)
-            ExifInterface.ORIENTATION_TRANSPOSE -> { canvas.rotate(90f); canvas.scale(1f, -1f) }
-            ExifInterface.ORIENTATION_TRANSVERSE -> { canvas.rotate(90f); canvas.scale(-1f, 1f) }
-        }
+        canvas.orient(orientation)
         val scale = sizePx.toFloat() / minOf(src.width, src.height)
         val transform = Matrix().apply {
             setTranslate(-src.width / 2f, -src.height / 2f)
@@ -97,6 +91,19 @@ object AppRepository {
         }
         canvas.drawCircle(0f, 0f, radius, paint)
         return out.frozen()
+    }
+
+    /** Turns the canvas around its origin so that an image with this EXIF [orientation] is upright. */
+    internal fun Canvas.orient(orientation: Int) {
+        when (orientation) {
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> scale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> scale(1f, -1f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> rotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_90 -> rotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> rotate(270f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> { rotate(90f); scale(1f, -1f) }
+            ExifInterface.ORIENTATION_TRANSVERSE -> { rotate(90f); scale(-1f, 1f) }
+        }
     }
 
     /** An immutable copy, replacing this bitmap. While drawing, the system has to check and pin every
@@ -141,6 +148,43 @@ object AppRepository {
         false
     }
 
+    /** Keys of every pinned shortcut, even disabled ones, or null if Android won't tell us. */
+    fun pinnedShortcutKeys(context: Context): Set<String>? {
+        if (!hasShortcutHostPermission(context)) return null
+        return try {
+            val query = LauncherApps.ShortcutQuery().setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+            context.getSystemService(LauncherApps::class.java)
+                ?.getShortcuts(query, Process.myUserHandle())
+                ?.mapTo(mutableSetOf()) { "shortcut:${it.`package`}/${it.id}" }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** Whether the app or shortcut behind an [AppInfo.key] still exists, even if it can't be opened
+     * right now (disabled, or on storage that isn't mounted). When in doubt, it does.
+     * [pinnedShortcuts] comes from [pinnedShortcutKeys]. */
+    fun stillExists(context: Context, key: String, pinnedShortcuts: Set<String>?): Boolean {
+        val isShortcut = key.startsWith("shortcut:")
+        if (isShortcut && pinnedShortcuts != null) return key in pinnedShortcuts
+        val pm = context.packageManager
+        val packageName = key.removePrefix("shortcut:").substringBefore('/')
+        fun found(lookUp: () -> Unit): Boolean = try {
+            lookUp()
+            true
+        } catch (e: PackageManager.NameNotFoundException) {
+            false
+        } catch (e: RuntimeException) {
+            true
+        }
+        if (!isShortcut && found { pm.getPackageInfo(packageName, 0) }) {
+            // An update can rename the activity, which then shows up as a new app.
+            val activity = ComponentName(packageName, key.substringAfter('/'))
+            return found { pm.getActivityInfo(activity, PackageManager.MATCH_DISABLED_COMPONENTS) }
+        }
+        return found { pm.getPackageInfo(packageName, PackageManager.MATCH_UNINSTALLED_PACKAGES) }
+    }
+
     /** Shortcuts other apps asked us to pin (see PinShortcutActivity). Empty if we aren't the
      * default launcher or the query fails. */
     private fun loadPinnedShortcuts(context: Context, known: Map<String, AppInfo>): List<AppInfo> {
@@ -179,10 +223,14 @@ object AppRepository {
         maxShortcuts: Int,
     ): LiveAreaContent = withContext(Dispatchers.IO) {
         val previous = loaded?.takeIf { it.source == app }
-        if (app.isShortcut) return@withContext previous ?: LiveAreaContent(null, emptyList(), source = app)
+        val hasStore = storeIntent(context, app.packageName) != null
+        if (app.isShortcut) {
+            return@withContext previous?.takeIf { it.hasStore == hasStore }
+                ?: LiveAreaContent(null, emptyList(), source = app, hasStore = hasStore)
+        }
         val infos = queryAppShortcuts(context, app, maxShortcuts)
         val versions = infos.associate { it.id to it.lastChangedTimestamp }
-        if (previous != null && previous.shortcutVersions == versions &&
+        if (previous != null && previous.hasStore == hasStore && previous.shortcutVersions == versions &&
             previous.shortcutVersions.keys.toList() == versions.keys.toList()
         ) {
             return@withContext previous
@@ -196,7 +244,7 @@ object AppRepository {
                 ?.find { it.shortcutId == info.id && previous.shortcutVersions[info.id] == versions[info.id] }
                 ?: loadAppShortcut(context, app, info)
         }
-        LiveAreaContent(icon, shortcuts, versions, app)
+        LiveAreaContent(icon, shortcuts, versions, app, hasStore)
     }
 
     /** The shortcuts [app] publishes for its long-press menu, in the order launchers list them.
@@ -275,9 +323,41 @@ object AppRepository {
         }
     }
 
+    /** Opens [packageName]'s page in whichever store installed it. Null if it wasn't installed by a
+     * store (built in, or from an APK file), or by one that can't be asked to show a page. */
+    private fun storeIntent(context: Context, packageName: String): Intent? {
+        val pm = context.packageManager
+        val installer = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                pm.getInstallSourceInfo(packageName).installingPackageName
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstallerPackageName(packageName)
+            }
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        return listOf(
+            Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$packageName")),
+            Intent(Intent.ACTION_SHOW_APP_INFO).putExtra(Intent.EXTRA_PACKAGE_NAME, packageName),
+        ).firstOrNull { intent ->
+            intent.setPackage(installer).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val activity = pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo
+            activity != null && activity.exported && activity.permission == null
+        }
+    }
+
+    fun openStore(context: Context, app: AppInfo): Boolean = try {
+        storeIntent(context, app.packageName)?.let { context.startActivity(it) } != null
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+
     fun openAppInfo(context: Context, app: AppInfo) {
         val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-            data = android.net.Uri.fromParts("package", app.packageName, null)
+            data = Uri.fromParts("package", app.packageName, null)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
         context.startActivity(intent)

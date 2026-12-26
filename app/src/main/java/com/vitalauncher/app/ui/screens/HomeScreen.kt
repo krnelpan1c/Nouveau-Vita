@@ -71,7 +71,10 @@ fun HomeScreen(viewModel: LauncherViewModel, liveArea: LiveAreaState, modifier: 
         launch {
             // While hidden behind EditModeScreen, silently stay aligned with the edited page so
             // exiting edit mode reveals the exact page the user was viewing.
-            snapshotFlow { if (viewModel.isEditMode) viewModel.currentPageIndex else -1 }
+            // The pager only learns of an added page a moment later, so wait for that too.
+            snapshotFlow {
+                if (viewModel.isEditMode) viewModel.currentPageIndex.coerceAtMost(pagerState.maxPage) else -1
+            }
                 .distinctUntilChanged()
                 .collect { editPage ->
                     if (editPage >= 0 && pagerState.currentPage != editPage) {

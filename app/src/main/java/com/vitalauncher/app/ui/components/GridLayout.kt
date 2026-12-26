@@ -1,8 +1,10 @@
 package com.vitalauncher.app.ui.components
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector2D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -11,12 +13,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -81,6 +87,20 @@ private class SlotBounds(
     var valid: Boolean = false,
 )
 
+/** Where one item is on its way to. It follows the item from slot to slot, so that an item that has
+ * already slid over doesn't jump when it's then actually moved there. */
+@Stable
+private class ItemGlide(var slot: Int) {
+    /** Only set while moving. */
+    var position by mutableStateOf<Animatable<Offset, AnimationVector2D>?>(null)
+}
+
+private val GLIDE_SPRING = spring(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = 700f,
+    visibilityThreshold = Offset(0.5f, 0.5f),
+)
+
 /**
  * Lays out a page's slots in the Vita's signature non-uniform 3/4/3 row grid: three rows,
  * rows evenly spaced vertically, and every row sharing the *same* horizontal pitch between icon
@@ -104,6 +124,10 @@ fun PageGrid(
     /** Scales the horizontal pitch between icon centers — folders use a tighter value than the
      * home screen so their contents don't spread across the whole giant zoomed-in bubble. */
     horizontalPitchScale: Float = 1f,
+    /** Identifies the item in each slot, for those that should slide when they move or make room. */
+    itemKeyAt: ((slotIndex: Int) -> Any?)? = null,
+    /** The slot where the item in a given slot should be shown right now. */
+    shownSlotProvider: (slotIndex: Int) -> Int = { it },
     onSlotDragStart: ((slotIndex: Int) -> Unit)? = null,
     onSlotDragHover: ((slotIndex: Int?) -> Unit)? = null,
     onSlotDragEnd: ((verticalEscape: Int) -> Unit)? = null,
@@ -140,6 +164,27 @@ fun PageGrid(
             }
         }
         return if (bestDist <= escapeThresholdPx) bestIdx else null
+    }
+
+    val scope = rememberCoroutineScope()
+    val glides = remember { HashMap<Any, ItemGlide>() }
+    val itemKeys = itemKeyAt?.let { keyAt -> List(totalSlots) { keyAt(it) } }
+    // An item that left the page or was picked up shouldn't slide in from its old slot later.
+    SideEffect { glides.keys.retainAll(itemKeys.orEmpty().toSet()) }
+
+    fun slotTopLeft(slot: Int) = slotBounds[slot].let { Offset(it.left, it.top) }
+
+    fun glideTo(glide: ItemGlide, slot: Int) {
+        if (glide.slot == slot) return
+        val previous = glide.position
+        val position = Animatable(previous?.value ?: slotTopLeft(glide.slot), Offset.VectorConverter)
+        glide.slot = slot
+        glide.position = position
+        // Not tied to the slot's own composition, which stops showing this item once it's moved.
+        scope.launch {
+            position.animateTo(slotTopLeft(slot), GLIDE_SPRING, previous?.velocity ?: Offset.Zero)
+            if (glide.position === position) glide.position = null
+        }
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -179,7 +224,28 @@ fun PageGrid(
                             Modifier
                         },
                     ) {
-                        slotContent(thisSlot)
+                        val itemKey = itemKeys?.get(thisSlot)
+                        val glide = if (itemKey != null) {
+                            val shownSlot by remember(shownSlotProvider, thisSlot) {
+                                derivedStateOf { shownSlotProvider(thisSlot) }
+                            }
+                            val glide = glides.getOrPut(itemKey) { ItemGlide(shownSlot) }
+                            val target = shownSlot
+                            SideEffect { glideTo(glide, target) }
+                            glide
+                        } else {
+                            null
+                        }
+                        Box(
+                            Modifier.graphicsLayer {
+                                if (glide == null) return@graphicsLayer
+                                val shift = (glide.position?.value ?: slotTopLeft(glide.slot)) - slotTopLeft(thisSlot)
+                                translationX = shift.x
+                                translationY = shift.y
+                            },
+                        ) {
+                            slotContent(thisSlot)
+                        }
                     }
                 }
             },

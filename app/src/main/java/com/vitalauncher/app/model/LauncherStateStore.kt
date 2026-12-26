@@ -7,6 +7,7 @@ import org.json.JSONObject
 private const val PREFS_NAME = "vita_launcher_state"
 private const val KEY_LAYOUT = "layout_v1"
 private const val KEY_LAUNCH_ANIMATION = "launch_animation"
+private const val KEY_BUTTON_GLYPHS = "button_glyphs"
 private const val SCHEMA_VERSION = 1
 
 /** See [AppInfo.key]. */
@@ -26,6 +27,15 @@ object LauncherStateStore {
 
     fun setLaunchAnimationEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_LAUNCH_ANIMATION, enabled).apply()
+    }
+
+    fun buttonGlyphs(context: Context): ButtonGlyphs {
+        val saved = prefs(context).getString(KEY_BUTTON_GLYPHS, null)
+        return ButtonGlyphs.entries.firstOrNull { it.name == saved } ?: ButtonGlyphs.PLAYSTATION
+    }
+
+    fun setButtonGlyphs(context: Context, glyphs: ButtonGlyphs) {
+        prefs(context).edit().putString(KEY_BUTTON_GLYPHS, glyphs.name).apply()
     }
 
     data class Restored(

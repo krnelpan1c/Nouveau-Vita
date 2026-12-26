@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Converted from icons/button-circle.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <path
+        android:pathData="M1,16 a15,15 0 1,0 30,0 a15,15 0 1,0 -30,0 Z"
+        android:strokeColor="#8CFFFFFF"
+        android:strokeWidth="1.2"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0"
+                android:startY="1"
+                android:endX="0"
+                android:endY="31"
+                android:startColor="#A3838383"
+                android:endColor="#80121212" />
+        </aapt:attr>
+    </path>
+    <path
+        android:pathData="M6.4,16 a9.6,9.6 0 1,0 19.2,0 a9.6,9.6 0 1,0 -19.2,0 Z"
+        android:strokeColor="#F2F2F2"
+        android:strokeWidth="1.8"
+        android:strokeLineJoin="round" />
+</vector>

@@ -32,13 +32,15 @@ data class AppInfo(
 /** What a LiveArea card shows beyond its [AppInfo]: a large version of the app's icon (null if it
  * can't be loaded) and the shortcuts a launcher would list on a long-press. [shortcutVersions] maps
  * each shortcut's ID to when it last changed, and [source] is the app as it was when this was loaded,
- * so that refreshing can skip whatever hasn't changed. */
+ * so that refreshing can skip whatever hasn't changed. [hasStore] is whether the app store it was
+ * installed from can show its page. */
 @Immutable
 data class LiveAreaContent(
     val icon: ImageBitmap?,
     val shortcuts: List<AppInfo>,
     val shortcutVersions: Map<String, Long> = emptyMap(),
     val source: AppInfo? = null,
+    val hasStore: Boolean = false,
 )
 
 /** A folder's contents are a fixed-size grid of slots, exactly like [Page] — not a compact list —
@@ -110,3 +112,6 @@ data class PendingDrop(
     val target: SlotLocation,
     val isCancel: Boolean,
 )
+
+/** Which controller's symbols the on-screen button hints show. Never changes what a button does. */
+enum class ButtonGlyphs { PLAYSTATION, XBOX }

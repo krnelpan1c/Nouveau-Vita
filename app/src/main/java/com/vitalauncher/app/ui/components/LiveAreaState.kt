@@ -68,6 +68,12 @@ private val PAGE_SPRING = spring(
     visibilityThreshold = 0.0005f,
 )
 
+/** The tabs hanging from the top of a card, left to right. */
+enum class CardTab { MENU, APP_INFO, STORE }
+
+internal fun cardTabs(content: LiveAreaContent?): List<CardTab> =
+    CardTab.entries.filter { it != CardTab.STORE || content?.hasStore == true }
+
 /** The bubble-spin and card-spawn animation that plays after tapping a home screen bubble. */
 @Stable
 class CardOpening(val app: AppInfo, val origin: Rect?) {
@@ -91,6 +97,7 @@ class LiveAreaState(
     private val onOpenCard: (AppInfo) -> Unit,
     private val onCloseCard: (AppInfo) -> Unit,
     private val onLaunch: (card: AppInfo, shortcut: AppInfo?) -> Unit,
+    private val onTab: (card: AppInfo, tab: CardTab) -> Unit,
 ) {
     private val scope = CoroutineScope(AndroidUiDispatcher.Main + SupervisorJob())
 
@@ -109,6 +116,7 @@ class LiveAreaState(
     var opening by mutableStateOf<CardOpening?>(null)
         private set
 
+    /** Numbered as in [LiveAreaGrid]. */
     var focusedItem by mutableIntStateOf(0)
         private set
 
@@ -271,8 +279,10 @@ class LiveAreaState(
     fun navigate(direction: NavDirection) {
         if (busy || peelingKey != null) return
         val card = currentCard ?: return
-        val count = 1 + contents[card.key]?.shortcuts.orEmpty().size
-        val next = LiveAreaGrid.neighbour(focusedItem.coerceAtMost(count - 1), count, direction)
+        val content = contents[card.key]
+        val count = 1 + content?.shortcuts.orEmpty().size
+        val tabCount = cardTabs(content).size
+        val next = LiveAreaGrid.neighbour(focusedItem.coerceIn(-tabCount, count - 1), count, tabCount, direction)
         when {
             next != null -> focusedItem = next
             direction == NavDirection.LEFT -> scrollTo(currentPage - 1)
@@ -285,13 +295,17 @@ class LiveAreaState(
         activate(card, focusedItem)
     }
 
-    /** Item 0 is the Start button; the rest are the card's shortcut bubbles. */
+    /** [item] is numbered as in [LiveAreaGrid]. */
     internal fun activate(card: AppInfo, item: Int) {
         if (busy || peelingKey != null || card.key != currentKey) return
         val now = SystemClock.uptimeMillis()
         if (now - lastLaunchMs < 600) return
         lastLaunchMs = now
         focusedItem = item
+        if (item < 0) {
+            cardTabs(contents[card.key]).getOrNull(LiveAreaGrid.tabIndex(item))?.let { onTab(card, it) }
+            return
+        }
         val shortcut = if (item == 0) null else contents[card.key]?.shortcuts?.getOrNull(item - 1) ?: return
         onLaunch(card, shortcut)
     }
@@ -447,16 +461,20 @@ class LiveAreaState(
 
 /**
  * Where things sit inside a card. Start is in the middle; shortcuts fill the space beside it and
- * then a row along the bottom:
+ * then a row along the bottom. Tabs hang from the top edge, numbered downwards from -1:
  *
+ *       [-1][-2][-3]
  *     [2] [Start] [1]
  *     [3]   [5]   [4]
  */
 internal object LiveAreaGrid {
     const val MAX_SHORTCUTS = 5
 
+    fun tabItem(index: Int): Int = -1 - index
+    fun tabIndex(item: Int): Int = -1 - item
+
     /** (row, column) of an item, where item 0 is Start. */
-    fun cell(item: Int, count: Int): Pair<Int, Int> = when (item) {
+    fun cell(item: Int, count: Int): Pair<Int, Int> = if (item < 0) -1 to tabIndex(item) else when (item) {
         0 -> 0 to 1
         1 -> 0 to 2
         2 -> 0 to 0
@@ -465,15 +483,17 @@ internal object LiveAreaGrid {
         else -> 1 to 1
     }
 
-    fun neighbour(item: Int, count: Int, direction: NavDirection): Int? {
+    fun neighbour(item: Int, count: Int, tabCount: Int, direction: NavDirection): Int? {
         val (row, col) = cell(item, count)
-        val others = (0 until count).filter { it != item }
+        val others = (-tabCount until count).filter { it != item }
+        fun rowOf(i: Int) = cell(i, count).first
         fun colOf(i: Int) = cell(i, count).second
+        val nearest = compareBy<Int>({ abs(rowOf(it) - row) }, { abs(colOf(it) - col) })
         return when (direction) {
-            NavDirection.LEFT -> others.filter { cell(it, count).first == row && colOf(it) < col }.maxByOrNull(::colOf)
-            NavDirection.RIGHT -> others.filter { cell(it, count).first == row && colOf(it) > col }.minByOrNull(::colOf)
-            NavDirection.UP -> others.filter { cell(it, count).first < row }.minByOrNull { abs(colOf(it) - col) }
-            NavDirection.DOWN -> others.filter { cell(it, count).first > row }.minByOrNull { abs(colOf(it) - col) }
+            NavDirection.LEFT -> others.filter { rowOf(it) == row && colOf(it) < col }.maxByOrNull(::colOf)
+            NavDirection.RIGHT -> others.filter { rowOf(it) == row && colOf(it) > col }.minByOrNull(::colOf)
+            NavDirection.UP -> others.filter { rowOf(it) < row }.minWithOrNull(nearest)
+            NavDirection.DOWN -> others.filter { rowOf(it) > row }.minWithOrNull(nearest)
         }
     }
 }

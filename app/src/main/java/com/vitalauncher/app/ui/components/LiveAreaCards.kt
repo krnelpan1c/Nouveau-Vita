@@ -19,6 +19,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -36,12 +42,17 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -50,6 +61,7 @@ import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,7 +76,9 @@ import com.vitalauncher.app.ui.theme.cardColorsFor
 import kotlinx.coroutines.flow.first
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** Blank margin left and right of a card, as a fraction of the screen width. */
@@ -112,6 +126,7 @@ internal fun LiveAreaLayer(
     showHomeArrow: Boolean,
     showCursor: Boolean,
     canContinue: (AppInfo) -> Boolean,
+    cardImages: Map<String, ImageBitmap>,
     loadContent: suspend (AppInfo, previous: LiveAreaContent?) -> LiveAreaContent,
 ) {
     // Positions here are physical (the corner peels from the right, home is on the left).
@@ -124,7 +139,7 @@ internal fun LiveAreaLayer(
 
         cards.forEachIndexed { index, app ->
             key(app.key) {
-                LiveAreaCard(state, app, page = index + 1, showCursor, canContinue(app), loadContent)
+                LiveAreaCard(state, app, page = index + 1, showCursor, canContinue(app), cardImages[app.key], loadContent)
             }
         }
         state.opening?.let { SpinningBubble(it) }
@@ -147,6 +162,7 @@ private fun LiveAreaCard(
     page: Int,
     showCursor: Boolean,
     canContinue: Boolean,
+    image: ImageBitmap?,
     loadContent: suspend (AppInfo, previous: LiveAreaContent?) -> LiveAreaContent,
 ) {
     val key = app.key
@@ -158,6 +174,11 @@ private fun LiveAreaCard(
     val customIcon = LocalCustomIcons.current[key]
     val colors = remember(app.icon, customIcon) { cardColorsFor(customIcon ?: app.icon) }
     val shortcuts = content?.shortcuts.orEmpty()
+    val tabs = cardTabs(content)
+    // An image can be any color, so text needs help standing out from it.
+    val textStyle = LocalTextStyle.current.let {
+        if (image == null) it else it.copy(shadow = Shadow(Color.Black.copy(alpha = 0.8f), blurRadius = 8f))
+    }
     val isCurrent by remember(state, key) { derivedStateOf { state.currentKey == key } }
 
     val onScreen by remember(state, page) { derivedStateOf { state.showsCard(page) } }
@@ -211,7 +232,10 @@ private fun LiveAreaCard(
                 center = Offset(size.width * 0.34f, size.height * 0.45f),
                 radius = size.width * 0.72f,
             )
-            drawPeeledPage(gradient, colors.base, state.peelOf(key) * size.height)
+            drawPeeledPage(colors.base, state.peelOf(key) * size.height) { alpha ->
+                if (image == null || image.hasAlpha) drawRect(gradient, alpha = alpha)
+                if (image != null) drawToFill(image, alpha)
+            }
         }
 
         // Buttons and text don't fold with the paper. They fade in place as it lifts.
@@ -224,28 +248,43 @@ private fun LiveAreaCard(
                 val opening = state.opening
                 if (opening?.app?.key == key) opening.elapsedMs.ramp(280f, 600f) else 1f
             }
+            val count = 1 + shortcuts.size
+            val titleLeft = cardRect.left + h * 0.022f
+            val besideTabs = itemRect(LiveAreaGrid.tabItem(0), count, tabs.size, w, h).left - h * 0.03f - titleLeft
+            // Squarish screens have no room next to the tabs.
+            val titleFits = besideTabs > h * 0.25f
             Text(
                 text = app.label,
+                style = textStyle,
                 color = Color.White.copy(alpha = 0.7f),
                 fontSize = with(density) { (h * 0.05f).toSp() },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .absoluteOffset(
-                        x = with(density) { (cardRect.left + h * 0.022f).toDp() },
-                        y = with(density) { (cardRect.top + h * 0.008f).toDp() },
+                        x = with(density) { titleLeft.toDp() },
+                        y = with(density) { (if (titleFits) cardRect.top + h * 0.008f else h * 0.17f).toDp() },
                     )
-                    .width(with(density) { (cardRect.width * 0.78f).toDp() })
+                    .width(with(density) { (if (titleFits) besideTabs else cardRect.width * 0.9f).toDp() })
                     .graphicsLayer { alpha = startAlpha() },
             )
 
-            val count = 1 + shortcuts.size
+            tabs.forEachIndexed { index, tab ->
+                val item = LiveAreaGrid.tabItem(index)
+                TabButton(
+                    tab = tab,
+                    modifier = Modifier
+                        .place(itemRect(item, count, tabs.size, w, h))
+                        .graphicsLayer { alpha = startAlpha() },
+                    onClick = { state.activate(app, item) },
+                )
+            }
             StartButton(
                 label = if (canContinue) "Continue" else "Start",
                 icon = customIcon ?: content?.icon ?: app.icon,
                 colors = colors,
                 modifier = Modifier
-                    .place(itemRect(0, count, w, h))
+                    .place(itemRect(0, count, tabs.size, w, h))
                     .graphicsLayer { alpha = startAlpha() },
                 onClick = { state.activate(app, 0) },
             )
@@ -255,14 +294,16 @@ private fun LiveAreaCard(
                         state = state,
                         cardKey = key,
                         shortcut = shortcut,
-                        rect = itemRect(index + 1, count, w, h),
+                        rect = itemRect(index + 1, count, tabs.size, w, h),
+                        textStyle = textStyle,
                         order = index,
                         onClick = { state.activate(app, index + 1) },
                     )
                 }
             }
             if (showCursor && isCurrent) {
-                CardCursor(state, key, itemRect(state.focusedItem.coerceAtMost(count - 1), count, w, h), h)
+                val item = state.focusedItem.coerceIn(-tabs.size, count - 1)
+                CardCursor(state, key, item, itemRect(item, count, tabs.size, w, h), h)
             }
         }
 
@@ -304,8 +345,29 @@ private fun Modifier.place(rect: Rect): Modifier = with(LocalDensity.current) {
     absoluteOffset(rect.left.toDp(), rect.top.toDp()).size(rect.width.toDp(), rect.height.toDp())
 }
 
-/** Bounds of Start (item 0) or a shortcut's circle, in the area below the status bar. */
-private fun itemRect(item: Int, count: Int, w: Float, h: Float): Rect {
+/** Covers the page with [image], cropping whatever doesn't fit its shape. */
+private fun DrawScope.drawToFill(image: ImageBitmap, alpha: Float) {
+    val scale = maxOf(size.width / image.width, size.height / image.height)
+    val shown = IntSize(
+        (size.width / scale).roundToInt().coerceIn(1, image.width),
+        (size.height / scale).roundToInt().coerceIn(1, image.height),
+    )
+    drawImage(
+        image,
+        srcOffset = IntOffset((image.width - shown.width) / 2, (image.height - shown.height) / 2),
+        srcSize = shown,
+        dstSize = IntSize(ceil(size.width).toInt(), ceil(size.height).toInt()),
+        alpha = alpha,
+    )
+}
+
+/** Bounds of a tab, Start (item 0) or a shortcut's circle, in the area below the status bar. */
+private fun itemRect(item: Int, count: Int, tabCount: Int, w: Float, h: Float): Rect {
+    if (item < 0) {
+        val center = w / 2f + (LiveAreaGrid.tabIndex(item) - (tabCount - 1) / 2f) * h * 0.222f
+        // They hang from just above the card's top edge.
+        return Rect(Offset(center - h * 0.07f, h * (CARD_TOP_MARGIN - 0.007f)), Size(h * 0.14f, h * 0.132f))
+    }
     if (item == 0) {
         val size = Size(h * 0.566f, h * 0.329f)
         return Rect(Offset(w / 2f - size.width / 2f, h * 0.449f - size.height / 2f), size)
@@ -314,6 +376,33 @@ private fun itemRect(item: Int, count: Int, w: Float, h: Float): Rect {
     // Keep side bubbles clear of Start on narrow screens and of the card's edge on all of them.
     val center = Offset(w * (0.5f + 0.3f * (col - 1)), h * if (row == 0) 0.421f else 0.775f)
     return Rect(center, h * 0.105f)
+}
+
+@Composable
+private fun TabButton(tab: CardTab, modifier: Modifier, onClick: () -> Unit) {
+    val (icon, description) = when (tab) {
+        CardTab.MENU -> Icons.Filled.Menu to "Card menu"
+        CardTab.APP_INFO -> Icons.Filled.Info to "App info"
+        CardTab.STORE -> Icons.Filled.Storefront to "Open in store"
+    }
+    Box(
+        modifier
+            .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+            .drawWithCache {
+                val radius = CornerRadius(size.height * 0.15f)
+                val shape = Path().apply {
+                    addRoundRect(RoundRect(size.toRect(), bottomLeft = radius, bottomRight = radius))
+                }
+                val paper = Brush.verticalGradient(listOf(Color(0xFFF7F5FA), Color(0xFFD3D0DB)))
+                onDrawBehind {
+                    translate(top = size.height * 0.04f) { drawPath(shape, Color.Black.copy(alpha = 0.25f)) }
+                    drawPath(shape, paper)
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, description, Modifier.fillMaxSize(0.66f), tint = Color(0xFF0088F0))
+    }
 }
 
 @Composable
@@ -393,6 +482,7 @@ private fun ShortcutBubble(
     cardKey: String,
     shortcut: AppInfo,
     rect: Rect,
+    textStyle: TextStyle,
     order: Int,
     onClick: () -> Unit,
 ) {
@@ -424,6 +514,7 @@ private fun ShortcutBubble(
     )
     Text(
         text = shortcut.label,
+        style = textStyle,
         color = Color.White.copy(alpha = 0.85f),
         fontSize = with(density) { (rect.height * 0.19f).toSp() },
         fontWeight = FontWeight.Medium,
@@ -435,19 +526,19 @@ private fun ShortcutBubble(
 }
 
 @Composable
-private fun CardCursor(state: LiveAreaState, cardKey: String, target: Rect, h: Float) {
-    val isStart = state.focusedItem == 0
-    // Sit inside Start's metal frame, but around the outside of a bubble.
-    val bounds = if (isStart) {
-        target.deflate(target.height * FRAME * 0.8f)
-    } else {
-        target.inflate(with(LocalDensity.current) { CURSOR_LINE.toPx() })
+private fun CardCursor(state: LiveAreaState, cardKey: String, item: Int, target: Rect, h: Float) {
+    // Sit inside Start's metal frame and the tabs, but around the outside of a bubble.
+    val line = with(LocalDensity.current) { CURSOR_LINE.toPx() }
+    val bounds = when {
+        item == 0 -> target.deflate(target.height * FRAME * 0.8f)
+        item < 0 -> target.deflate(line)
+        else -> target.inflate(line)
     }
     Box(
         // Its own layer, so pulsing doesn't redraw the rest of the card every frame.
         Modifier.fillMaxSize().graphicsLayer {}.selectionCursor(
             target = bounds,
-            corner = if (isStart) h * 0.02f else bounds.height / 2f,
+            corner = if (item <= 0) h * 0.02f else bounds.height / 2f,
             ready = {
                 val opening = state.opening
                 opening?.app?.key != cardKey || opening.elapsedMs >= SHORTCUTS_MS

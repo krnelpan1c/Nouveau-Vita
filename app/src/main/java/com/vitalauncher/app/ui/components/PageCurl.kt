@@ -10,14 +10,14 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 
 /**
- * Draws a page filled with [front] whose top-right corner has been pulled to [tip] (relative to
+ * Draws a page covered by [front] (at the given opacity) whose top-right corner has been pulled to [tip] (relative to
  * that corner, in pixels). Folding paper puts the crease on the perpendicular bisector between the
  * corner's old and new positions, so the flap is simply the cut-off part mirrored in that line.
  */
-internal fun DrawScope.drawPeeledPage(front: Brush, back: Color, tip: Offset) {
+internal fun DrawScope.drawPeeledPage(back: Color, tip: Offset, front: DrawScope.(alpha: Float) -> Unit) {
     val pulled = tip.getDistance()
     if (pulled < 1f) {
-        drawRect(front)
+        front(1f)
         return
     }
     val corner = Offset(size.width, 0f)
@@ -25,7 +25,7 @@ internal fun DrawScope.drawPeeledPage(front: Brush, back: Color, tip: Offset) {
     val crease = corner + tip / 2f
     val reach = (size.width + size.height) * 4f
 
-    clipPath(halfPlane(crease, normal, reach)) { drawRect(front) }
+    clipPath(halfPlane(crease, normal, reach)) { front(1f) }
 
     val along = 2f * (crease.x * normal.x + crease.y * normal.y)
     val mirror = Matrix().apply {
@@ -42,7 +42,7 @@ internal fun DrawScope.drawPeeledPage(front: Brush, back: Color, tip: Offset) {
         clipPath(halfPlane(crease, normal * -1f, reach))
     }) {
         drawRect(back)
-        drawRect(front, alpha = 0.75f)
+        front(0.75f)
         // Shading across the flap makes it read as a rolled sheet: dark where it turns over,
         // a sheen just past the crease, and shadow towards the loose corner.
         drawRect(

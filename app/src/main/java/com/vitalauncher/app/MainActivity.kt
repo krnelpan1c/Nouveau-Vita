@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,13 +63,14 @@ import com.vitalauncher.app.ui.components.LocalShowMenuFocus
 import com.vitalauncher.app.ui.components.VitaStatusBar
 import com.vitalauncher.app.ui.components.isNavigationPress
 import com.vitalauncher.app.ui.components.liveAreaSwipe
-import com.vitalauncher.app.ui.components.rememberIconPicker
+import com.vitalauncher.app.ui.components.rememberImageMenus
 import com.vitalauncher.app.ui.screens.EditModeScreen
 import com.vitalauncher.app.ui.screens.FolderScreen
 import com.vitalauncher.app.ui.screens.HomeScreen
 import com.vitalauncher.app.ui.screens.WallpaperPickerScreen
 import com.vitalauncher.app.ui.theme.vitaSkyBrush
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.abs
 
 private const val WINDOW_PREFS = "window_prefs"
@@ -86,6 +88,7 @@ class MainActivity : ComponentActivity() {
             onLaunch = { card, shortcut ->
                 if (shortcut == null) viewModel.launchApp(card) else viewModel.launchCardShortcut(card, shortcut)
             },
+            onTab = viewModel::onCardTab,
         )
     }
 
@@ -486,7 +489,12 @@ private fun VitaLauncherRoot(
         viewModel.openFolder?.let { lastFolder = it }
     }
 
-    val customizeIcon = rememberIconPicker(viewModel)
+    val customizeIcon = rememberImageMenus(viewModel)
+    // Starting from the tap on its bubble, so the image is ready by the time a card appears.
+    LaunchedEffect(viewModel, liveArea) {
+        snapshotFlow { (viewModel.recentApps + listOfNotNull(liveArea.opening?.app)).mapTo(mutableSetOf()) { it.key } }
+            .collectLatest { viewModel.showCardImages(it) }
+    }
     val homeInEditMode = viewModel.isEditMode && viewModel.openFolder == null
     val homeScale by animateFloatAsState(
         targetValue = if (homeInEditMode) 0.92f else 1f,
@@ -574,7 +582,6 @@ private fun VitaLauncherRoot(
                 locationAt = container.locationAt,
                 allowAddPage = container.allowAddPage,
                 onCustomizeIcon = customizeIcon,
-                onAddPage = { viewModel.addPage() },
             )
         }
 
@@ -632,6 +639,7 @@ private fun VitaLauncherRoot(
             showHomeArrow = !viewModel.isEditMode && !viewModel.wallpaperPickerOpen,
             showCursor = viewModel.showFocusRing,
             canContinue = viewModel::canContinue,
+            cardImages = viewModel.cardImages,
             loadContent = viewModel::loadLiveArea,
         )
         // FolderScreen steps aside for this while a card opened from it is showing.
